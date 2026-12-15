@@ -9,3 +9,9 @@ ImageLibrary plugin to download each picture from:
 
 Put that address in MENUEshop's **Project settings > Pictures from**. The repository must be public,
 or ImageLibrary can't download the pictures.
+
+## Folders
+
+- `images/` - menu pictures the plugins download through ImageLibrary.
+- `plugins/` - ready plugins. `BrickCityPrisonMenus.cs` already points at `images/` above.
+- `PROJECTSV2/` - copy of `M:\projectV3\PROJECTSV2` (editor, projects, timer). See `.gitignore` for what is left out.

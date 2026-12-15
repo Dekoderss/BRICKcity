@@ -1,0 +1,7 @@
+# Not synced from M:\projectV3\PROJECTSV2: the editor window's browser profile, backups, baked shape pictures
+# (the editor makes them again on Make plugin), export picture copies (they live in /images) and screenshots.
+.window/
+backups/
+shape-*.png
+exports/images/
+screenshots/
