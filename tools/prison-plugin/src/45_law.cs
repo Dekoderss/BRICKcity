@@ -617,7 +617,7 @@
             {
                 var c = (LootableCorpse)box;
                 if (npcCorpses.Contains(box.net.ID.Value)) return null;
-                if (c.playerSteamID != 0 && c.playerSteamID != p.userID && c.playerSteamID.IsSteamId() && !SameTeam(c.playerSteamID, p.userID)) ReportCrime(p, "act.property.loot_body", box);
+                if (c.playerSteamID != 0 && c.playerSteamID != p.userID && c.playerSteamID > 76561197960265728UL && !SameTeam(c.playerSteamID, p.userID)) ReportCrime(p, "act.property.loot_body", box);
                 return null;
             }
             if (box is DroppedItemContainer) { var c = (DroppedItemContainer)box; if (c.playerSteamID != 0 && c.playerSteamID != p.userID && !SameTeam(c.playerSteamID, p.userID)) ReportCrime(p, "act.property.loot_body", box); return null; }

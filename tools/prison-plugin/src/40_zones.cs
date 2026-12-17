@@ -385,7 +385,7 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
         void FillAirlock(BasePlayer p, View v)
         {
             var air = Zs(p).FirstOrDefault(z => z.Type == "airlock"); var st = ZS(p);
-            Door d = null; if (air != null) apsData.Doors.TryGetValue(air.DoorId, out d);
+            AptDoor d = null; if (air != null) apsData.Doors.TryGetValue(air.DoorId, out d);
             v.Text("5au49a", "AIRLOCK - " + (d != null ? Up(d.Label) : "PRIVATE"));
             var left = st.AirlockStart == 0 ? cfg.AirlockLoiterSeconds : cfg.AirlockLoiterSeconds - (Time.realtimeSinceStartup - st.AirlockStart);
             v.Text("p5xqk8", Clock((long)Mathf.Max(0, left))).Text("7ce5r2", left < 15 ? "LEAVE NOW" : "MOVE ALONG");

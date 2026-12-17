@@ -361,7 +361,7 @@
         static string Rest(string[] a, int from) { return a == null || from >= a.Length ? "" : string.Join(" ", a.Skip(from).ToArray()).Trim(); }
 
         // ---------- small helpers
-        static bool Real(BasePlayer p) { return p != null && !p.IsNpc && p.userID.IsSteamId(); }
+        static bool Real(BasePlayer p) { return p != null && !p.IsNpc && p.userID > 76561197960265728UL; }
         bool IsAdmin(BasePlayer p) { return p != null && (p.IsAdmin || permission.UserHasPermission(p.UserIDString, PermAdmin)); }
         bool IsVip(BasePlayer p) { return p != null && permission.UserHasPermission(p.UserIDString, PermVip); }
         static long Now() { return DateTimeOffset.UtcNow.ToUnixTimeSeconds(); }

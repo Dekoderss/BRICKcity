@@ -52,7 +52,7 @@
             placed.Clear(); placedBy.Clear();
             foreach (var e in BaseNetworkable.serverEntities.OfType<BaseEntity>().ToList())
             {
-                if (e == null || e.net == null || e.OwnerID == 0 || !e.OwnerID.IsSteamId()) continue;
+                if (e == null || e.net == null || e.OwnerID == 0 || e.OwnerID <= 76561197960265728UL) continue;
                 string sn; if (prefabToItem.TryGetValue(e.PrefabName ?? "", out sn)) Count(e, e.OwnerID, sn);
             }
             LimitsRecount();

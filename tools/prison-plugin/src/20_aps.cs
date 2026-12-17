@@ -1,6 +1,6 @@
         // Apartments (APS): rentable map doors that lead to a room built in the sky. Rent per day, keys, party access, ally PIN,
         // upgrades, give back, eviction with a storage locker, waitlist and the admin manager.
-        class Door
+        class AptDoor
         {
             public int Id; public float X, Y, Z, EX, EY, EZ; public string Label = "", Block = "", Type = "apartment", Desc = "";
             public int Rent; public bool Enabled = true, NpcHome, Auto; public int Apt, Renters;
@@ -19,7 +19,7 @@
             public List<ulong> Extras = new List<ulong>();
         }
         class Locker { public ulong Owner; public long Until; public string From = ""; public List<string> Items = new List<string>(); }
-        class ApsFile { public int NextDoor = 1, NextApt = 1; public Dictionary<int, Door> Doors = new Dictionary<int, Door>(); public Dictionary<int, Apt> Apts = new Dictionary<int, Apt>(); public List<Locker> Lockers = new List<Locker>(); public string TakenDay = ""; public long TakenToday; }
+        class ApsFile { public int NextDoor = 1, NextApt = 1; public Dictionary<int, AptDoor> Doors = new Dictionary<int, AptDoor>(); public Dictionary<int, Apt> Apts = new Dictionary<int, Apt>(); public List<Locker> Lockers = new List<Locker>(); public string TakenDay = ""; public long TakenToday; }
         ApsFile apsData;
         class Design { public string Name = "", Size = "small", Kind = "D"; public bool Shown = true; public string WallGrade = "stone", FloorGrade = "stone"; public List<BPiece> Plan = new List<BPiece>(); }
         readonly List<Design> designs = new List<Design>();
@@ -31,7 +31,7 @@
         static string DefaultSize(string type) { return type == "vip" ? "large" : type == "cell" ? "small" : "medium"; }
         static string TypeName(string t) { return t == "vip" ? "VIP" : t == "cell" ? "Cell" : "Apartment"; }
         int SizeRent(string size) { return size == "large" ? cfg.DoorRentVip : size == "medium" ? cfg.DoorRentApartment : cfg.DoorRentCell; }
-        int DoorRent(Door d) { return d.Rent > 0 ? d.Rent : SizeRent(DefaultSize(d.Type)); }
+        int DoorRent(AptDoor d) { return d.Rent > 0 ? d.Rent : SizeRent(DefaultSize(d.Type)); }
         int RentFor(Apt a, BasePlayer owner = null)
         {
             var d = DoorOf(a); bool vip = owner != null ? IsVip(owner) : permission.UserHasPermission(a.Owner.ToString(), PermVip);
@@ -41,9 +41,9 @@
             var disc = (vip ? cfg.VipDiscountPct : 0) + (int)Effect(a.Owner, "rent.discount");
             return Math.Max(0, r * (100 - Mathf.Clamp(disc, 0, 90)) / 100);
         }
-        Door DoorOf(Apt a) { Door d; return a != null && apsData.Doors.TryGetValue(a.Door, out d) ? d : new Door { Label = "?" }; }
+        AptDoor DoorOf(Apt a) { AptDoor d; return a != null && apsData.Doors.TryGetValue(a.Door, out d) ? d : new AptDoor { Label = "?" }; }
         Apt AptOf(ulong owner) { foreach (var a in apsData.Apts.Values) if (a.Owner == owner) return a; return null; }
-        Apt AptOfDoor(Door d) { Apt a; return d != null && d.Apt != 0 && apsData.Apts.TryGetValue(d.Apt, out a) ? a : null; }
+        Apt AptOfDoor(AptDoor d) { Apt a; return d != null && d.Apt != 0 && apsData.Apts.TryGetValue(d.Apt, out a) ? a : null; }
         int BuiltCount(Apt a) { return a == null ? 0 : a.Pieces.Count(x => x.Net != 0); }
         void AptLog(Apt a, string text) { a.Log.Insert(0, DateTime.Now.ToString("MMM dd HH:mm", CultureInfo.InvariantCulture).ToUpperInvariant() + "|" + text); if (a.Log.Count > 20) a.Log.RemoveAt(20); }
 
@@ -57,7 +57,7 @@
             if (a.Party) { var team = RelationshipManager.ServerInstance?.FindPlayersTeam(a.Owner); if (team != null && team.members.Contains(id)) return true; }
             return false;
         }
-        bool CanEnterDoor(int doorId, ulong id) { Door d; return apsData.Doors.TryGetValue(doorId, out d) && CanEnter(AptOfDoor(d), id); }
+        bool CanEnterDoor(int doorId, ulong id) { AptDoor d; return apsData.Doors.TryGetValue(doorId, out d) && CanEnter(AptOfDoor(d), id); }
 
         // ---------- per-player session
         class ApsView { public string Filter = "all", Search = "", AdminFilter = "all"; public int Page, AdminPage, Days = 1, Door, AdminSel; public long ArmAt; public string ArmWhat = ""; }
@@ -126,7 +126,7 @@
         }
         void ApsStop() { foreach (var c in buildRoutines.Values) if (c != null) ServerMgr.Instance.StopCoroutine(c); }
 
-        void LinkDoor(Door d)
+        void LinkDoor(AptDoor d)
         {
             var list = new List<global::Door>();
             Vis.Entities(d.Pos, 1.5f, list);
@@ -290,7 +290,7 @@
             }
             if (!doorByNet.TryGetValue(net, out doorId)) return;
             door.SetOpen(false);
-            Door d; if (!apsData.Doors.TryGetValue(doorId, out d)) return;
+            AptDoor d; if (!apsData.Doors.TryGetValue(doorId, out d)) return;
             if (!d.Enabled || d.NpcHome) { Msg(p, d.NpcHome ? "Somebody lives here. No answer." : "This door is closed for now."); return; }
             var apt = AptOfDoor(d);
             if (apt == null) { AV(p).Door = d.Id; Open(p, "aps_rent"); return; }
@@ -318,9 +318,9 @@
         void ApsLook(BasePlayer p)
         {
             int shown; promptDoor.TryGetValue(p.userID, out shown);
-            Door near = null; var pos = p.transform.position;
+            AptDoor near = null; var pos = p.transform.position;
             foreach (var d in apsData.Doors.Values) if (d.Enabled && !d.NpcHome && (d.Pos - pos).sqrMagnitude < 16f) { near = d; break; }
-            Door look = null;
+            AptDoor look = null;
             if (near != null && !AnyMenu(p))
             {
                 var e = LookAt(p, 3.5f) as global::Door; int id;
@@ -374,7 +374,7 @@
             Log("aps", d.Label + " evicted: " + a.OwnerName + " (" + why + ")");
             NextInLine(d);
         }
-        void NextInLine(Door d)
+        void NextInLine(AptDoor d)
         {
             while (d.Wait.Count > 0)
             {
@@ -389,7 +389,7 @@
         // ---------- commands
         void CmdAps(BasePlayer p, string[] a)
         {
-            var v = AV(p); var me = AptOf(p.userID); Door d;
+            var v = AV(p); var me = AptOf(p.userID); AptDoor d;
             switch (Arg(a, 0))
             {
                 case "": v.Page = 0; Open(p, "aps_browse"); return;
@@ -524,7 +524,7 @@
 
         void Rent(BasePlayer p, int doorId)
         {
-            Door d; if (!apsData.Doors.TryGetValue(doorId, out d)) { Msg(p, "Pick an apartment first."); return; }
+            AptDoor d; if (!apsData.Doors.TryGetValue(doorId, out d)) { Msg(p, "Pick an apartment first."); return; }
             var v = AV(p);
             if (!d.Enabled || d.NpcHome) { Msg(p, "This one isn't for rent."); return; }
             if (d.Apt != 0) { Msg(p, d.Label + " is already rented."); return; }
@@ -550,8 +550,8 @@
         }
 
         // ---------- fillers
-        Door SelDoor(BasePlayer p) { Door d; return apsData.Doors.TryGetValue(AV(p).Door, out d) ? d : apsData.Doors.Values.FirstOrDefault(x => x.Apt == 0 && x.Enabled && !x.NpcHome); }
-        string Status(Door d) { if (!d.Enabled) return "DISABLED"; if (d.NpcHome) return "NPC HOME"; var a = AptOfDoor(d); if (a == null) return d.Type == "vip" ? "VIP" : "FREE"; if (buildRoutines.ContainsKey(a.Id)) return "BUILDING"; return a.Overdue > 0 ? "OVERDUE" : "RENTED"; }
+        AptDoor SelDoor(BasePlayer p) { AptDoor d; return apsData.Doors.TryGetValue(AV(p).Door, out d) ? d : apsData.Doors.Values.FirstOrDefault(x => x.Apt == 0 && x.Enabled && !x.NpcHome); }
+        string Status(AptDoor d) { if (!d.Enabled) return "DISABLED"; if (d.NpcHome) return "NPC HOME"; var a = AptOfDoor(d); if (a == null) return d.Type == "vip" ? "VIP" : "FREE"; if (buildRoutines.ContainsKey(a.Id)) return "BUILDING"; return a.Overdue > 0 ? "OVERDUE" : "RENTED"; }
         static string StatusColor(string s) { return s == "FREE" ? CGreen : s == "VIP" ? CYellow : s == "OVERDUE" ? CRed : s == "BUILDING" ? CBlue : s == "RENTED" ? "0.68 0.52 0.95 1" : CGrey; }
 
         void FillApsPrompt(BasePlayer p, View v)
@@ -578,7 +578,7 @@
             v.Text("kswuab", "Your money: " + Money(D(p).Cash)).TextColor("kswuab", can ? CWhite : CRed);
         }
 
-        List<Door> BrowseList(BasePlayer p)
+        List<AptDoor> BrowseList(BasePlayer p)
         {
             var s = AV(p); var q = apsData.Doors.Values.Where(d => d.Enabled && !d.NpcHome);
             if (s.Filter == "cells") q = q.Where(d => d.Type == "cell"); else if (s.Filter == "apartments") q = q.Where(d => d.Type == "apartment");
@@ -729,7 +729,7 @@
         void ApsAdmin(BasePlayer p, string[] a)
         {
             if (!IsAdmin(p)) { Msg(p, "Admins only."); return; }
-            var v = AV(p); Door d;
+            var v = AV(p); AptDoor d;
             switch (Arg(a, 0))
             {
                 case "": Open(p, "aps_admin"); return;
@@ -786,12 +786,12 @@
         }
         readonly Dictionary<string, string> adminInputs = new Dictionary<string, string>();
 
-        Door AddDoor(global::Door e, Vector3 exit, bool auto)
+        AptDoor AddDoor(global::Door e, Vector3 exit, bool auto)
         {
             var pos = e.transform.position;
             var near = apsData.Doors.Values.Where(x => x.Block != "" && (x.Pos - pos).sqrMagnitude < 60f * 60f).GroupBy(x => x.Block).OrderByDescending(g => g.Count()).FirstOrDefault();
             var block = near != null ? near.Key : ((char)('A' + apsData.Doors.Count / 20 % 6)).ToString();
-            var d = new Door { Id = apsData.NextDoor++, X = pos.x, Y = pos.y, Z = pos.z, EX = exit.x, EY = exit.y, EZ = exit.z, Block = block, Auto = auto };
+            var d = new AptDoor { Id = apsData.NextDoor++, X = pos.x, Y = pos.y, Z = pos.z, EX = exit.x, EY = exit.y, EZ = exit.z, Block = block, Auto = auto };
             d.Label = block + "-" + (apsData.Doors.Values.Count(x => x.Block == block) + 1).ToString("00");
             d.Type = e.ShortPrefabName.Contains("toptier") ? "vip" : e.ShortPrefabName.Contains("metal") || e.ShortPrefabName.Contains("cell") ? "cell" : "apartment";
             apsData.Doors[d.Id] = d; doorByNet[e.net.ID.Value] = d.Id; protectedNet.Add(e.net.ID.Value);
@@ -807,7 +807,7 @@
             var omme = "omme5u"; v.Text(omme, "RENT / DAY  (today " + Money(apsData.TakenToday) + ")");
             var tabs = new Dictionary<string, string> { { "rwup2y", "all" }, { "pad8z2", "rented" }, { "wr7zfa", "free" }, { "5leyig", "overdue" }, { "uj8o0b", "disabled" } };
             foreach (var t in tabs) v.Color(t.Key, Tab(s.AdminFilter == t.Value));
-            IEnumerable<Door> q = all;
+            IEnumerable<AptDoor> q = all;
             if (s.AdminFilter == "rented") q = q.Where(x => x.Apt != 0); else if (s.AdminFilter == "free") q = q.Where(x => x.Apt == 0 && x.Enabled);
             else if (s.AdminFilter == "overdue") q = q.Where(x => AptOfDoor(x) != null && AptOfDoor(x).Overdue > 0); else if (s.AdminFilter == "disabled") q = q.Where(x => !x.Enabled || x.NpcHome);
             var list = q.OrderBy(x => x.Id).ToList(); int pages = Math.Max(1, (list.Count + 9) / 10); s.AdminPage = Mathf.Clamp(s.AdminPage, 0, pages - 1);
@@ -831,7 +831,7 @@
                 }
             }
             v.Text("x6wgmg", "Page " + (s.AdminPage + 1) + " / " + pages + "  -  " + list.Count + " doors" + (list.Count == 0 ? "  -  look at a map door and press ADD DOOR I LOOK AT" : ""));
-            Door sel; apsData.Doors.TryGetValue(s.AdminSel, out sel);
+            AptDoor sel; apsData.Doors.TryGetValue(s.AdminSel, out sel);
             v.Text("nkkpl4", sel != null ? "EDIT DOOR #" + sel.Id + " (" + TypeName(sel.Type) + ", block " + sel.Block + ")" : "CREATE FROM DESIGN FILE");
             v.Input("buj61z", sel != null ? (designs.FirstOrDefault(x => x.Size == DefaultSize(sel.Type)) ?? new Design()).Name : "cellblock_c_starter");
             v.Input("s6fmwv", sel != null ? DoorRent(sel).ToString() : GetOr(adminInputs, p.userID + "rent"));

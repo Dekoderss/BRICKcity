@@ -270,7 +270,7 @@
         }
         void OnPlayerCorpseSpawned(BasePlayer b, PlayerCorpse corpse)
         {
-            if (b == null || corpse == null || b.userID.IsSteamId()) return;
+            if (b == null || corpse == null || b.userID > 76561197960265728UL) return;
             var n = npcLive.Values.FirstOrDefault(x => x.Body == b); if (n == null) return;
             if (!n.Def.Lootable) { NextTick(() => { if (corpse != null && !corpse.IsDestroyed) corpse.Kill(); }); return; }
             if (corpse.net != null) npcCorpses.Add(corpse.net.ID.Value);
@@ -853,7 +853,7 @@
                 if (sign != null)
                 {
                     if (sign.textureIDs == null || sign.textureIDs.Length == 0) sign.textureIDs = new uint[1];
-                    sign.textureIDs[0] = FileStorage.server.Store(Convert.FromBase64String(MarkPng[png]), FileStorage.Type.png, sign.net.ID);
+                    sign.textureIDs[0] = FileStorage.server.Store(Convert.FromBase64String(MarkPng[png]), FileStorage.Type.png, sign.net.ID, 0u);
                     sign.SetFlag(BaseEntity.Flags.Locked, true);
                 }
                 e.SendNetworkUpdate();
