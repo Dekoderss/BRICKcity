@@ -209,8 +209,8 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
             Route("crimes", (p, a) => { ZV(p).Penal = TopZoneOf(p) ?? ZV(p).Sel; ZV(p).Pcat = "WEAPONS"; Open(p, "zone_penal"); });
             Route("zadmin", (p, a) => { ZEdStart(p); Open(p, "zone_admin"); }, true);
             Route("zone", CmdZone, true);
-            Route("zonebanner", (p, a) => { var z = TopZone(Zs(p)); if (z != null) Banner(p, z); else Popup(p, "zone_banner", 5f); });
-            Route("airlock", (p, a) => Popup(p, "zone_airlock", 5f));
+            Route("zonebanner", (p, a) => { var z = TopZone(Zs(p)); if (z != null) Banner(p, z); else Popup(p, "zone_banner", 5f); }, true);   // admin preview of the popup
+            Route("airlock", (p, a) => Popup(p, "zone_airlock", 5f), true);   // admin preview of the popup
             Fill("zone_banner", FillZoneBanner); Fill("zone_airlock", FillAirlock); Fill("zone_list", FillZoneList); Fill("zone_penal", FillZonePenal); Fill("zone_admin", FillZoneAdmin);
             ZonesLoad();
         }

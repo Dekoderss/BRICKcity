@@ -316,7 +316,7 @@
             png[name] = id ?? "";
             return png[name];
         }
-        void OnPluginLoaded(Plugin pl) { if (pl != null && pl.Name == "ImageLibrary") { ImageLibrary = pl; png.Clear(); AddToImageLibrary(); } }
+        void OnPluginLoaded(Plugin pl) { if (pl != null && pl.Name == OldMenus) NextTick(UnloadOldMenus); if (pl != null && pl.Name == "ImageLibrary") { ImageLibrary = pl; png.Clear(); AddToImageLibrary(); } }
 
         // ---------- commands: every button runs "bcp.c <words>" (silent console command); the same words work as chat commands
         readonly Dictionary<string, Action<BasePlayer, string[]>> routes = new Dictionary<string, Action<BasePlayer, string[]>>();

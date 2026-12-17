@@ -36,7 +36,7 @@
             Route("parole", (p, a) => { var d = D(p); var ready = trees.FirstOrDefault(t => TreeSpent(d, t) >= t.MaxPoints); if (ready != null) d.LastTree = ready.Id; Open(p, "prof_parole"); });
             Route("jobs", (p, a) => Open(p, "prof_jobs")); Route("prof", CmdProf);
             Route("wanted", CmdWanted); Route("profadmin", CmdProfAdmin, true);
-            Route("rankup", (p, a) => Popup(p, "prof_levelup", 4f));
+            Route("rankup", (p, a) => Popup(p, "prof_levelup", 4f), true);   // admin preview of the popup
             Fill("rap_sheet", FillRap); Fill("prof_jobs", FillJobs); Fill("prof_skills", FillSkills); Fill("prof_parole", FillParole);
             Fill("most_wanted", FillMostWanted); Fill("prof_admin", FillProfAdmin); Fill("prof_levelup", FillLevelUp);
             ProfLoad();
@@ -254,7 +254,7 @@
                 case "quit": if (d.Job == "") break; Msg(p, "You quit " + JobName(d.Job) + ". Job XP is kept."); d.Job = ""; d.JobSince = Now(); HudDirty(p); break;
                 case "info":
                 {
-                    if (d.Job == "") { Msg(p, "No job. /jobs to pick one."); return; }
+                    if (d.Job == "") { Msg(p, "No job yet. Pick one."); Open(p, "prof_jobs"); return; }
                     var l = JobLevelOf(d, d.Job); long xp; d.JobXp.TryGetValue(d.Job, out xp);
                     Msg(p, JobName(d.Job) + " level " + l + ": " + (xp - JobXpFor(l)) + " / " + (JobXpFor(l + 1) - JobXpFor(l)) + " XP. Pay in " + ((int)PN("pay_every") - d.PayBank) + " min of work. Perks: " + l / 5 + ".");
                     return;

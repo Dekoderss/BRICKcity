@@ -35,7 +35,7 @@
             QuestsLoad();
             Route("quests", (p, a) => { var v = QV(p); if (Arg(a, 0) == "job") { v.AvailFilter = "job"; Open(p, "quest_log_avail"); return; } v.AvailFilter = ""; var t = TrackedQuest(p); v.Sel = t != null ? t.Id : ""; Open(p, "quest_log"); });
             Route("quest", CmdQuest); Route("missions", CmdMissions);
-            Route("questdone", (p, a) => { lastDone[p.userID] = new DoneView { Id = quests.Count > 0 ? quests[0].Id : "", Branch = "a", Rep = 120, Path = 40 }; Open(p, "quest_done"); });
+            Route("questdone", (p, a) => { lastDone[p.userID] = new DoneView { Id = quests.Count > 0 ? quests[0].Id : "", Branch = "a", Rep = 120, Path = 40 }; Open(p, "quest_done"); }, true);   // admin preview of the popup
             Route("questadmin", (p, a) => { var v = QA(p); if (v.Draft == null && quests.Count > 0) QaLoad(v, quests[0]); Open(p, "quest_admin"); }, true);
             Route("qa", CmdQa, true); Route("story", CmdStory, true); Route("path", CmdPath, true);
             Fill("quest_log", FillQuestLog); Fill("quest_log_avail", FillQuestAvail); Fill("quest_log_done", FillQuestDone); Fill("quest_offer", FillOffer);

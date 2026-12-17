@@ -16,7 +16,7 @@
         void BuildInit()
         {
             Route("build", CmdBuild);
-            Route("buildhud", (p, a) => Popup(p, "build_hud", 6f));
+            Route("buildhud", (p, a) => Popup(p, "build_hud", 6f), true);   // admin preview of the popup
             Fill("build_editor", FillBuildEditor); Fill("build_confirm", FillBuildConfirm); Fill("build_done", FillBuildDone);
             Fill("build_upgrade", FillBuildUpgrade); Fill("build_hud", FillBuildHud); Fill("build_admin", FillBuildAdmin);
             cellIds = new string[10, 8];
@@ -44,7 +44,7 @@
             if (w == "admin") { BuildAdmin(p, a.Skip(1).ToArray()); return; }
             var apt = AptOf(p.userID); var s = BuildSessionOf(p.userID);
             if (w == "upgrade" && a.Length > 1) { BuildUpgrade(p, Arg(a, 1)); return; }
-            if (apt == null && !(s != null && s.Preview)) { Msg(p, "Rent a place first: the build editor works inside your own apartment (/aps)."); return; }
+            if (apt == null && !(s != null && s.Preview)) { Msg(p, "Rent a place first: the build editor works inside your own apartment."); Open(p, "aps_browse"); return; }
             if (s == null) s = StartSession(p);
             switch (w)
             {

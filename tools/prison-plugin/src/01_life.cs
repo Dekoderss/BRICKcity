@@ -77,6 +77,7 @@
 
         void OnServerInitialized()
         {
+            UnloadOldMenus();
             if (ImageLibrary == null) PrintWarning("Pictures need the ImageLibrary plugin (umod.org/plugins/imagelibrary). Menus work without it, just without pictures.");
             else AddToImageLibrary();
             if (!permission.GroupHasPermission("default", PermUse)) permission.GrantGroupPermission("default", PermUse, this);   // every player may use the menus
@@ -88,6 +89,15 @@
             timer.Every(300f, SaveAll);
             foreach (var p in BasePlayer.activePlayerList) PlayerReady(p);
             Puts("Brick City Prison ready: " + menus.Count + " menus. Admins: /bca, then /bca setup.");
+        }
+
+        // the old menus-only plugin draws the same menus with chat.say buttons and opens every HUD on join: it must not run next to this one
+        const string OldMenus = "BrickCityPrisonMenus";
+        void UnloadOldMenus()
+        {
+            if (plugins.Find(OldMenus) == null) return;
+            PrintWarning(OldMenus + ".cs is replaced by this plugin and was unloaded. Delete it from the plugins folder.");
+            Interface.Oxide.UnloadPlugin(OldMenus);
         }
 
         void Unload()

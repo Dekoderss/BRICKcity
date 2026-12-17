@@ -189,6 +189,9 @@
             v.Text("ncnp4d", "/rap").Text("8v5f6n", "/myapt").Text("fqfxit", "your apartment");
             v.Text("lo3pno", "/taxi").Text("790ype", "taxi stands");
             v.Text("bnyllv", "Wood and stone are free, metal and HQM cost.");
+            // every command on the chalkboard is also a button
+            var cmds = new Dictionary<string, string> { ["qnab8l"] = "bc", ["frkzfu"] = "help", ["ncnp4d"] = "rap", ["i92sl7"] = "jobs", ["8v5f6n"] = "myapt", ["lo3pno"] = "taxi", ["zxuc43"] = "quests", ["rl8gvh"] = "zones" };
+            foreach (var kv in cmds) v.Button(kv.Key, "", "bcp.c " + kv.Value);
         }
 
         // ---------- control room
@@ -250,6 +253,7 @@
             v.Text("gps4ri", questsToday);
             v.Text("c7obs1", (int)Performance.report.frameRate).Text("vbhwv3", "up " + Dur((long)Time.realtimeSinceStartup));
             foreach (var s in N("hub_admin", "Status")) v.Text(s, "LIVE").TextColor(s, CGreen);
+            v.Command("x5jwf8", "bcp.c bcaset cat ADMINTOOLS").Command("o0v3kt", "bcp.c bcaset cat ADMINTOOLS");
             v.Button("vb3k4f", "SETTINGS", "bcp.c bcaset", COrange, CTextDark, 13, "720 -40", "890 -10");
             v.Text("299023", doors.Count).Text("bwlnu2", rented).Text("1nxcpr", overdue).TextColor("1nxcpr", overdue > 0 ? CRed : CWhite);
             v.Text("6wmhyi", cfg.PiecePrice.Count).Text("66lf85", cfg.TierPrice.Count).Text("4j749o", designs.Count);

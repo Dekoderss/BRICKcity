@@ -29,8 +29,8 @@
             Route("fines", (p, a) => { if (Arg(a, 0) == "pay") PayFines(p, true); else Msg(p, "Open fines: " + Money(FinesDue(D(p))) + ". /fines pay pays them all."); });
             Route("duty", (p, a) => { if (!permission.UserHasPermission(p.UserIDString, PermGuard)) { Msg(p, "Guards only."); return; } if (!onDuty.Remove(p.userID)) onDuty.Add(p.userID); Msg(p, OnDuty(p) ? "On duty. You count as a guard witness and can /arrest <name>." : "Off duty."); });
             Route("arrest", CmdArrest);
-            Route("guardstop", (p, a) => Popup(p, "npc_guard_stop", 5f));
-            Route("crimealert", (p, a) => { alertsFor[p.userID] = new AlertView { Label = "Firing a gun in public", Witness = "Seen by Guard Miller, 32m", Mode = "SEEN", Sev = 3, Added = 2, Rep = -10 }; Popup(p, "crime_alert", 6f); });
+            Route("guardstop", (p, a) => Popup(p, "npc_guard_stop", 5f), true);   // admin preview of the popup
+            Route("crimealert", (p, a) => { alertsFor[p.userID] = new AlertView { Label = "Firing a gun in public", Witness = "Seen by Guard Miller, 32m", Mode = "SEEN", Sev = 3, Added = 2, Rep = -10 }; Popup(p, "crime_alert", 6f); }, true);   // admin preview of the popup
             Fill("crime_alert", FillCrimeAlert); Fill("npc_wanted", FillWanted); Fill("npc_guard_stop", FillGuardStop); Fill("npc_permits", FillPermits);
         }
 

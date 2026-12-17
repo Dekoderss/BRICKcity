@@ -2,14 +2,14 @@
         // Built by hand (not from the editor export). A change saves at once; only the changed row is redrawn so the scroll stays put.
         class SetItem { public string Key, Cat, Label, Hint, Unit = "", Kind = "int"; public Func<double> Num; public Func<string> Str; public Action<string> Put; public string Def; public double Min, Max = 1000000; }
 
-        static readonly string[] SetCats = { "ECONOMY", "HOMES", "BUILDING", "LAW & JAIL", "PERMITS", "TAXI & QUESTS", "LEVELS & JOBS", "SWITCHES", "ITEM LISTS", "LIMITS" };
+        static readonly string[] SetCats = { "ECONOMY", "HOMES", "BUILDING", "LAW & JAIL", "PERMITS", "TAXI & QUESTS", "LEVELS & JOBS", "SWITCHES", "ITEM LISTS", "LIMITS", "ADMIN TOOLS" };
         static readonly Dictionary<string, string> SetCatInfo = new Dictionary<string, string>
         {
             ["ECONOMY"] = "Money in: start cash, roll call and the starter kit.", ["HOMES"] = "Rent, deposits, eviction and the sky slots for apartments.",
             ["BUILDING"] = "What each piece and tier costs in the build editor.", ["LAW & JAIL"] = "Stars, fines, bounties, stops and jail time.",
             ["PERMITS"] = "Gun, taxi and build permits: price, renewal, length and level.", ["TAXI & QUESTS"] = "Taxi fares and how quests start.",
             ["LEVELS & JOBS"] = "REP curve, job pay and parole.", ["SWITCHES"] = "Features you can turn on or off.",
-            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.",
+            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.",
         };
         // field|category|label|hint (fields not listed still show, under ECONOMY)
         static readonly string[] SetText =
@@ -131,6 +131,15 @@
             }
             list.Add(new SetItem { Key = "lim.base", Cat = "LIMITS", Label = "Base points", Hint = "Deployable points every player has.", Num = () => limitData.Base, Put = s => limitData.Base = (int)Math.Round(double.Parse(s, CultureInfo.InvariantCulture)), Def = "15" });
             list.Add(new SetItem { Key = "lim.perk", Cat = "LIMITS", Label = "Storage perk points", Hint = "Extra points for skill perk ranks 1, 2, 3 (comma separated).", Kind = "list", Str = () => string.Join(", ", limitData.Perk), Put = s => limitData.Perk = SplitList(s).Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToList(), Def = "10, 20, 30" });
+            list.Add(new SetItem { Key = "adm.broadcast", Cat = "ADMIN TOOLS", Label = "Broadcast", Hint = "Type a message and press Enter: every player sees it in chat.", Kind = "text", Str = () => "", Def = "",
+                Put = s => { if (s.Trim() == "") return; foreach (var x in BasePlayer.activePlayerList) x.ChatMessage("<color=#f5c518>[CITY] " + s.Trim() + "</color>"); } });
+            foreach (var pl in BasePlayer.activePlayerList.Where(Real).OrderBy(x => x.displayName))
+            {
+                var t = pl; var d = D(t); var apt = AptOf(t.userID);
+                list.Add(new SetItem { Key = "adm.cash." + t.UserIDString, Cat = "ADMIN TOOLS", Label = t.displayName, Unit = "$", Def = "",
+                    Hint = "Cash.  Level " + d.Level + ",  " + d.Stars + " stars,  " + (apt != null ? DoorOf(apt).Label : "no home") + ",  path " + d.Path,
+                    Num = () => D(t).Cash, Put = s => { var dd = D(t); var n = (long)Math.Round(double.Parse(s, CultureInfo.InvariantCulture)); CashNote(dd, n - dd.Cash, "admin"); dd.Cash = n; HudDirty(t); } });
+            }
             return list;
         }
         static List<string> SplitList(string s) { return (s ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x != "").ToList(); }
@@ -139,6 +148,7 @@
 
         void SetSave(string key)
         {
+            if (key.StartsWith("adm.")) return;
             if (key.StartsWith("cfg.")) SaveConfig();
             else if (key.StartsWith("lim.")) LimitsSave(true);
             else ProfSave(true);
@@ -151,7 +161,7 @@
             {
                 case "close": setCat.Remove(p.userID); CuiHelper.DestroyUi(p, "bcp.settings"); return;
                 case "back": setCat.Remove(p.userID); CuiHelper.DestroyUi(p, "bcp.settings"); Open(p, "hub_admin"); return;
-                case "cat": { var c = SetCats.FirstOrDefault(x => x.Replace(" ", "").Replace("&", "") == Arg(a, 1)); if (c != null) setCat[p.userID] = c; SetDraw(p); return; }
+                case "cat": { CloseTop(p); var c = SetCats.FirstOrDefault(x => x.Replace(" ", "").Replace("&", "") == Arg(a, 1)); if (c != null) setCat[p.userID] = c; SetDraw(p); return; }
                 case "add": case "type": case "tog": case "reset":
                 {
                     var items = SetItems(); var it = items.FirstOrDefault(x => x.Key == Arg(a, 1)); if (it == null) return;
@@ -265,11 +275,11 @@
             for (int i = 0; i < SetCats.Length; i++)
             {
                 var c = SetCats[i]; var sel = c == cat; var inCat = items.Where(x => x.Cat == c).ToList(); var changed = inCat.Count(Changed);
-                var n = "bcp.settings.side.c" + i; float y0 = i * 50.4f;
-                Button(o, n, "bcp.settings.side", 0, y0, 204, y0 + 44, "bcp.c bcaset cat " + c.Replace(" ", "").Replace("&", ""), sel ? "1 0.478 0.102 0.92" : "0.118 0.122 0.129 0.96", "", 12, SText);
-                o.Add(E(n + ".l", n, Tx(c, 14, sel ? "0.08 0.05 0.02 1" : SText) + "," + Rt(14, 4, 200, 26)));
-                o.Add(E(n + ".s", n, Tx(inCat.Count + " settings" + (changed > 0 ? "  -  " + changed + " changed" : ""), 9, sel ? "0.2 0.1 0.03 1" : changed > 0 ? "1 0.72 0.45 1" : SDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 24, 200, 40)));
-                if (!sel) o.Add(E(n + ".a", n, Img(changed > 0 ? "1 0.478 0.102 1" : "1 1 1 0.06") + "," + Rt(0, 0, 3, 44)));
+                var n = "bcp.settings.side.c" + i; float y0 = i * 46f;
+                Button(o, n, "bcp.settings.side", 0, y0, 204, y0 + 41, "bcp.c bcaset cat " + c.Replace(" ", "").Replace("&", ""), sel ? "1 0.478 0.102 0.92" : "0.118 0.122 0.129 0.96", "", 12, SText);
+                o.Add(E(n + ".l", n, Tx(c, 14, sel ? "0.08 0.05 0.02 1" : SText) + "," + Rt(14, 3, 200, 23)));
+                o.Add(E(n + ".s", n, Tx(inCat.Count + " settings" + (changed > 0 ? "  -  " + changed + " changed" : ""), 9, sel ? "0.2 0.1 0.03 1" : changed > 0 ? "1 0.72 0.45 1" : SDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 22, 200, 38)));
+                if (!sel) o.Add(E(n + ".a", n, Img(changed > 0 ? "1 0.478 0.102 1" : "1 1 1 0.06") + "," + Rt(0, 0, 3, 41)));
             }
             SetSend(p, o, "bcp.settings.side");
         }

@@ -34,8 +34,8 @@
         {
             Route("prop", CmdProp);
             Route("propadmin", (p, a) => Open(p, "prop_admin"), true);
-            Route("propprompt", (p, a) => Popup(p, "prop_prompt", 4f));
-            Route("propprogress", (p, a) => Popup(p, "prop_progress", 4f));
+            Route("propprompt", (p, a) => Popup(p, "prop_prompt", 4f), true);   // admin preview of the popup
+            Route("propprogress", (p, a) => Popup(p, "prop_progress", 4f), true);   // admin preview of the popup
             Fill("prop_prompt", FillPropPrompt); Fill("prop_action", FillPropAction); Fill("prop_progress", FillPropProgress);
             Fill("prop_minigame", FillPropMinigame); Fill("prop_admin", FillPropAdmin);
             PropsLoad();

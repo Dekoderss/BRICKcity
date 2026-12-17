@@ -341,7 +341,7 @@ namespace Oxide.Plugins
             png[name] = id ?? "";
             return png[name];
         }
-        void OnPluginLoaded(Plugin pl) { if (pl != null && pl.Name == "ImageLibrary") { ImageLibrary = pl; png.Clear(); AddToImageLibrary(); } }
+        void OnPluginLoaded(Plugin pl) { if (pl != null && pl.Name == OldMenus) NextTick(UnloadOldMenus); if (pl != null && pl.Name == "ImageLibrary") { ImageLibrary = pl; png.Clear(); AddToImageLibrary(); } }
 
         // ---------- commands: every button runs "bcp.c <words>" (silent console command); the same words work as chat commands
         readonly Dictionary<string, Action<BasePlayer, string[]>> routes = new Dictionary<string, Action<BasePlayer, string[]>>();
@@ -588,6 +588,7 @@ namespace Oxide.Plugins
 
         void OnServerInitialized()
         {
+            UnloadOldMenus();
             if (ImageLibrary == null) PrintWarning("Pictures need the ImageLibrary plugin (umod.org/plugins/imagelibrary). Menus work without it, just without pictures.");
             else AddToImageLibrary();
             if (!permission.GroupHasPermission("default", PermUse)) permission.GrantGroupPermission("default", PermUse, this);   // every player may use the menus
@@ -599,6 +600,15 @@ namespace Oxide.Plugins
             timer.Every(300f, SaveAll);
             foreach (var p in BasePlayer.activePlayerList) PlayerReady(p);
             Puts("Brick City Prison ready: " + menus.Count + " menus. Admins: /bca, then /bca setup.");
+        }
+
+        // the old menus-only plugin draws the same menus with chat.say buttons and opens every HUD on join: it must not run next to this one
+        const string OldMenus = "BrickCityPrisonMenus";
+        void UnloadOldMenus()
+        {
+            if (plugins.Find(OldMenus) == null) return;
+            PrintWarning(OldMenus + ".cs is replaced by this plugin and was unloaded. Delete it from the plugins folder.");
+            Interface.Oxide.UnloadPlugin(OldMenus);
         }
 
         void Unload()
@@ -911,6 +921,9 @@ namespace Oxide.Plugins
             v.Text("ncnp4d", "/rap").Text("8v5f6n", "/myapt").Text("fqfxit", "your apartment");
             v.Text("lo3pno", "/taxi").Text("790ype", "taxi stands");
             v.Text("bnyllv", "Wood and stone are free, metal and HQM cost.");
+            // every command on the chalkboard is also a button
+            var cmds = new Dictionary<string, string> { ["qnab8l"] = "bc", ["frkzfu"] = "help", ["ncnp4d"] = "rap", ["i92sl7"] = "jobs", ["8v5f6n"] = "myapt", ["lo3pno"] = "taxi", ["zxuc43"] = "quests", ["rl8gvh"] = "zones" };
+            foreach (var kv in cmds) v.Button(kv.Key, "", "bcp.c " + kv.Value);
         }
 
         // ---------- control room
@@ -972,6 +985,7 @@ namespace Oxide.Plugins
             v.Text("gps4ri", questsToday);
             v.Text("c7obs1", (int)Performance.report.frameRate).Text("vbhwv3", "up " + Dur((long)Time.realtimeSinceStartup));
             foreach (var s in N("hub_admin", "Status")) v.Text(s, "LIVE").TextColor(s, CGreen);
+            v.Command("x5jwf8", "bcp.c bcaset cat ADMINTOOLS").Command("o0v3kt", "bcp.c bcaset cat ADMINTOOLS");
             v.Button("vb3k4f", "SETTINGS", "bcp.c bcaset", COrange, CTextDark, 13, "720 -40", "890 -10");
             v.Text("299023", doors.Count).Text("bwlnu2", rented).Text("1nxcpr", overdue).TextColor("1nxcpr", overdue > 0 ? CRed : CWhite);
             v.Text("6wmhyi", cfg.PiecePrice.Count).Text("66lf85", cfg.TierPrice.Count).Text("4j749o", designs.Count);
@@ -1020,14 +1034,14 @@ namespace Oxide.Plugins
         // Built by hand (not from the editor export). A change saves at once; only the changed row is redrawn so the scroll stays put.
         class SetItem { public string Key, Cat, Label, Hint, Unit = "", Kind = "int"; public Func<double> Num; public Func<string> Str; public Action<string> Put; public string Def; public double Min, Max = 1000000; }
 
-        static readonly string[] SetCats = { "ECONOMY", "HOMES", "BUILDING", "LAW & JAIL", "PERMITS", "TAXI & QUESTS", "LEVELS & JOBS", "SWITCHES", "ITEM LISTS", "LIMITS" };
+        static readonly string[] SetCats = { "ECONOMY", "HOMES", "BUILDING", "LAW & JAIL", "PERMITS", "TAXI & QUESTS", "LEVELS & JOBS", "SWITCHES", "ITEM LISTS", "LIMITS", "ADMIN TOOLS" };
         static readonly Dictionary<string, string> SetCatInfo = new Dictionary<string, string>
         {
             ["ECONOMY"] = "Money in: start cash, roll call and the starter kit.", ["HOMES"] = "Rent, deposits, eviction and the sky slots for apartments.",
             ["BUILDING"] = "What each piece and tier costs in the build editor.", ["LAW & JAIL"] = "Stars, fines, bounties, stops and jail time.",
             ["PERMITS"] = "Gun, taxi and build permits: price, renewal, length and level.", ["TAXI & QUESTS"] = "Taxi fares and how quests start.",
             ["LEVELS & JOBS"] = "REP curve, job pay and parole.", ["SWITCHES"] = "Features you can turn on or off.",
-            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.",
+            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.",
         };
         // field|category|label|hint (fields not listed still show, under ECONOMY)
         static readonly string[] SetText =
@@ -1149,6 +1163,15 @@ namespace Oxide.Plugins
             }
             list.Add(new SetItem { Key = "lim.base", Cat = "LIMITS", Label = "Base points", Hint = "Deployable points every player has.", Num = () => limitData.Base, Put = s => limitData.Base = (int)Math.Round(double.Parse(s, CultureInfo.InvariantCulture)), Def = "15" });
             list.Add(new SetItem { Key = "lim.perk", Cat = "LIMITS", Label = "Storage perk points", Hint = "Extra points for skill perk ranks 1, 2, 3 (comma separated).", Kind = "list", Str = () => string.Join(", ", limitData.Perk), Put = s => limitData.Perk = SplitList(s).Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToList(), Def = "10, 20, 30" });
+            list.Add(new SetItem { Key = "adm.broadcast", Cat = "ADMIN TOOLS", Label = "Broadcast", Hint = "Type a message and press Enter: every player sees it in chat.", Kind = "text", Str = () => "", Def = "",
+                Put = s => { if (s.Trim() == "") return; foreach (var x in BasePlayer.activePlayerList) x.ChatMessage("<color=#f5c518>[CITY] " + s.Trim() + "</color>"); } });
+            foreach (var pl in BasePlayer.activePlayerList.Where(Real).OrderBy(x => x.displayName))
+            {
+                var t = pl; var d = D(t); var apt = AptOf(t.userID);
+                list.Add(new SetItem { Key = "adm.cash." + t.UserIDString, Cat = "ADMIN TOOLS", Label = t.displayName, Unit = "$", Def = "",
+                    Hint = "Cash.  Level " + d.Level + ",  " + d.Stars + " stars,  " + (apt != null ? DoorOf(apt).Label : "no home") + ",  path " + d.Path,
+                    Num = () => D(t).Cash, Put = s => { var dd = D(t); var n = (long)Math.Round(double.Parse(s, CultureInfo.InvariantCulture)); CashNote(dd, n - dd.Cash, "admin"); dd.Cash = n; HudDirty(t); } });
+            }
             return list;
         }
         static List<string> SplitList(string s) { return (s ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x != "").ToList(); }
@@ -1157,6 +1180,7 @@ namespace Oxide.Plugins
 
         void SetSave(string key)
         {
+            if (key.StartsWith("adm.")) return;
             if (key.StartsWith("cfg.")) SaveConfig();
             else if (key.StartsWith("lim.")) LimitsSave(true);
             else ProfSave(true);
@@ -1169,7 +1193,7 @@ namespace Oxide.Plugins
             {
                 case "close": setCat.Remove(p.userID); CuiHelper.DestroyUi(p, "bcp.settings"); return;
                 case "back": setCat.Remove(p.userID); CuiHelper.DestroyUi(p, "bcp.settings"); Open(p, "hub_admin"); return;
-                case "cat": { var c = SetCats.FirstOrDefault(x => x.Replace(" ", "").Replace("&", "") == Arg(a, 1)); if (c != null) setCat[p.userID] = c; SetDraw(p); return; }
+                case "cat": { CloseTop(p); var c = SetCats.FirstOrDefault(x => x.Replace(" ", "").Replace("&", "") == Arg(a, 1)); if (c != null) setCat[p.userID] = c; SetDraw(p); return; }
                 case "add": case "type": case "tog": case "reset":
                 {
                     var items = SetItems(); var it = items.FirstOrDefault(x => x.Key == Arg(a, 1)); if (it == null) return;
@@ -1283,11 +1307,11 @@ namespace Oxide.Plugins
             for (int i = 0; i < SetCats.Length; i++)
             {
                 var c = SetCats[i]; var sel = c == cat; var inCat = items.Where(x => x.Cat == c).ToList(); var changed = inCat.Count(Changed);
-                var n = "bcp.settings.side.c" + i; float y0 = i * 50.4f;
-                Button(o, n, "bcp.settings.side", 0, y0, 204, y0 + 44, "bcp.c bcaset cat " + c.Replace(" ", "").Replace("&", ""), sel ? "1 0.478 0.102 0.92" : "0.118 0.122 0.129 0.96", "", 12, SText);
-                o.Add(E(n + ".l", n, Tx(c, 14, sel ? "0.08 0.05 0.02 1" : SText) + "," + Rt(14, 4, 200, 26)));
-                o.Add(E(n + ".s", n, Tx(inCat.Count + " settings" + (changed > 0 ? "  -  " + changed + " changed" : ""), 9, sel ? "0.2 0.1 0.03 1" : changed > 0 ? "1 0.72 0.45 1" : SDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 24, 200, 40)));
-                if (!sel) o.Add(E(n + ".a", n, Img(changed > 0 ? "1 0.478 0.102 1" : "1 1 1 0.06") + "," + Rt(0, 0, 3, 44)));
+                var n = "bcp.settings.side.c" + i; float y0 = i * 46f;
+                Button(o, n, "bcp.settings.side", 0, y0, 204, y0 + 41, "bcp.c bcaset cat " + c.Replace(" ", "").Replace("&", ""), sel ? "1 0.478 0.102 0.92" : "0.118 0.122 0.129 0.96", "", 12, SText);
+                o.Add(E(n + ".l", n, Tx(c, 14, sel ? "0.08 0.05 0.02 1" : SText) + "," + Rt(14, 3, 200, 23)));
+                o.Add(E(n + ".s", n, Tx(inCat.Count + " settings" + (changed > 0 ? "  -  " + changed + " changed" : ""), 9, sel ? "0.2 0.1 0.03 1" : changed > 0 ? "1 0.72 0.45 1" : SDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 22, 200, 38)));
+                if (!sel) o.Add(E(n + ".a", n, Img(changed > 0 ? "1 0.478 0.102 1" : "1 1 1 0.06") + "," + Rt(0, 0, 3, 41)));
             }
             SetSend(p, o, "bcp.settings.side");
         }
@@ -1385,8 +1409,8 @@ namespace Oxide.Plugins
             Route("aps", CmdAps);
             Route("myapt", (p, a) => { if (AptOf(p.userID) == null) { Msg(p, "You have no apartment yet. Here are the free ones."); Open(p, "aps_browse"); } else Open(p, "aps_mine"); });
             Route("apsadmin", (p, a) => Open(p, "aps_admin"), true);
-            Route("rentprompt", (p, a) => Popup(p, "aps_prompt", 5f));
-            Route("rentdue", (p, a) => Popup(p, "aps_evict_warning", 10f));
+            Route("rentprompt", (p, a) => Popup(p, "aps_prompt", 5f), true);   // admin preview of the popup
+            Route("rentdue", (p, a) => Popup(p, "aps_evict_warning", 10f), true);   // admin preview of the popup
             Fill("aps_prompt", FillApsPrompt); Fill("aps_rent", FillApsRent); Fill("aps_browse", FillApsBrowse); Fill("aps_details", FillApsDetails);
             Fill("aps_mine", FillApsMine); Fill("aps_keys", FillApsKeys); Fill("aps_upgrade", FillApsUpgrade); Fill("aps_leave", FillApsLeave);
             Fill("aps_evict_warning", FillApsWarn); Fill("aps_admin", FillApsAdmin);
@@ -1662,7 +1686,7 @@ namespace Oxide.Plugins
                 if (a.PaidUntil < now && a.Overdue == 0)
                 {
                     a.Overdue = now; a.Late++; AptLog(a, "Rent ran out");
-                    var p = BasePlayer.FindByID(a.Owner); if (p != null) { Msg(p, "Your rent ran out. Pay with /myapt within " + cfg.GraceHours + " h or you are evicted."); a.LastWarn = 0; }
+                    var p = BasePlayer.FindByID(a.Owner); if (p != null) { Msg(p, "Your rent ran out. Pay within " + cfg.GraceHours + " h or you are evicted."); Popup(p, "aps_evict_warning", 10f); a.LastWarn = 0; }
                     Log("aps", DoorOf(a).Label + " rent overdue (" + a.OwnerName + ")");
                 }
                 if (a.Overdue > 0 && now - a.Overdue > cfg.GraceHours * 3600L) Evict(a, "rent not paid");
@@ -1736,7 +1760,7 @@ namespace Oxide.Plugins
                 case "admin": ApsAdmin(p, a.Skip(1).ToArray()); return;
             }
             // everything below needs an apartment
-            if (me == null) { Msg(p, "You have no apartment. /aps to rent one."); return; }
+            if (me == null) { Msg(p, "You have no apartment yet. Here are the free ones."); AV(p).Page = 0; Open(p, "aps_browse"); return; }
             switch (Arg(a, 0))
             {
                 case "pay":
@@ -1837,7 +1861,7 @@ namespace Oxide.Plugins
             var v = AV(p);
             if (!d.Enabled || d.NpcHome) { Msg(p, "This one isn't for rent."); return; }
             if (d.Apt != 0) { Msg(p, d.Label + " is already rented."); return; }
-            if (AptOf(p.userID) != null) { Msg(p, "You already rent a place. Give it back first (/myapt)."); return; }
+            if (AptOf(p.userID) != null) { Msg(p, "You already rent a place. Give it back first."); Open(p, "aps_mine"); return; }
             if (d.ReservedFor != 0 && d.ReservedFor != p.userID && d.ReservedUntil > Now()) { Msg(p, d.Label + " is held for someone on the waitlist for " + Dur(d.ReservedUntil - Now()) + "."); return; }
             if (d.Type == "vip" && !IsVip(p)) { Msg(p, "VIP doors need VIP."); return; }
             if (IsJailed(p.userID)) { Msg(p, "Not from a jail cell."); return; }
@@ -2170,7 +2194,7 @@ namespace Oxide.Plugins
         void BuildInit()
         {
             Route("build", CmdBuild);
-            Route("buildhud", (p, a) => Popup(p, "build_hud", 6f));
+            Route("buildhud", (p, a) => Popup(p, "build_hud", 6f), true);   // admin preview of the popup
             Fill("build_editor", FillBuildEditor); Fill("build_confirm", FillBuildConfirm); Fill("build_done", FillBuildDone);
             Fill("build_upgrade", FillBuildUpgrade); Fill("build_hud", FillBuildHud); Fill("build_admin", FillBuildAdmin);
             cellIds = new string[10, 8];
@@ -2198,7 +2222,7 @@ namespace Oxide.Plugins
             if (w == "admin") { BuildAdmin(p, a.Skip(1).ToArray()); return; }
             var apt = AptOf(p.userID); var s = BuildSessionOf(p.userID);
             if (w == "upgrade" && a.Length > 1) { BuildUpgrade(p, Arg(a, 1)); return; }
-            if (apt == null && !(s != null && s.Preview)) { Msg(p, "Rent a place first: the build editor works inside your own apartment (/aps)."); return; }
+            if (apt == null && !(s != null && s.Preview)) { Msg(p, "Rent a place first: the build editor works inside your own apartment."); Open(p, "aps_browse"); return; }
             if (s == null) s = StartSession(p);
             switch (w)
             {
@@ -2560,8 +2584,8 @@ namespace Oxide.Plugins
         {
             Route("prop", CmdProp);
             Route("propadmin", (p, a) => Open(p, "prop_admin"), true);
-            Route("propprompt", (p, a) => Popup(p, "prop_prompt", 4f));
-            Route("propprogress", (p, a) => Popup(p, "prop_progress", 4f));
+            Route("propprompt", (p, a) => Popup(p, "prop_prompt", 4f), true);   // admin preview of the popup
+            Route("propprogress", (p, a) => Popup(p, "prop_progress", 4f), true);   // admin preview of the popup
             Fill("prop_prompt", FillPropPrompt); Fill("prop_action", FillPropAction); Fill("prop_progress", FillPropProgress);
             Fill("prop_minigame", FillPropMinigame); Fill("prop_admin", FillPropAdmin);
             PropsLoad();
@@ -3494,8 +3518,8 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
             Route("crimes", (p, a) => { ZV(p).Penal = TopZoneOf(p) ?? ZV(p).Sel; ZV(p).Pcat = "WEAPONS"; Open(p, "zone_penal"); });
             Route("zadmin", (p, a) => { ZEdStart(p); Open(p, "zone_admin"); }, true);
             Route("zone", CmdZone, true);
-            Route("zonebanner", (p, a) => { var z = TopZone(Zs(p)); if (z != null) Banner(p, z); else Popup(p, "zone_banner", 5f); });
-            Route("airlock", (p, a) => Popup(p, "zone_airlock", 5f));
+            Route("zonebanner", (p, a) => { var z = TopZone(Zs(p)); if (z != null) Banner(p, z); else Popup(p, "zone_banner", 5f); }, true);   // admin preview of the popup
+            Route("airlock", (p, a) => Popup(p, "zone_airlock", 5f), true);   // admin preview of the popup
             Fill("zone_banner", FillZoneBanner); Fill("zone_airlock", FillAirlock); Fill("zone_list", FillZoneList); Fill("zone_penal", FillZonePenal); Fill("zone_admin", FillZoneAdmin);
             ZonesLoad();
         }
@@ -4080,8 +4104,8 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
             Route("fines", (p, a) => { if (Arg(a, 0) == "pay") PayFines(p, true); else Msg(p, "Open fines: " + Money(FinesDue(D(p))) + ". /fines pay pays them all."); });
             Route("duty", (p, a) => { if (!permission.UserHasPermission(p.UserIDString, PermGuard)) { Msg(p, "Guards only."); return; } if (!onDuty.Remove(p.userID)) onDuty.Add(p.userID); Msg(p, OnDuty(p) ? "On duty. You count as a guard witness and can /arrest <name>." : "Off duty."); });
             Route("arrest", CmdArrest);
-            Route("guardstop", (p, a) => Popup(p, "npc_guard_stop", 5f));
-            Route("crimealert", (p, a) => { alertsFor[p.userID] = new AlertView { Label = "Firing a gun in public", Witness = "Seen by Guard Miller, 32m", Mode = "SEEN", Sev = 3, Added = 2, Rep = -10 }; Popup(p, "crime_alert", 6f); });
+            Route("guardstop", (p, a) => Popup(p, "npc_guard_stop", 5f), true);   // admin preview of the popup
+            Route("crimealert", (p, a) => { alertsFor[p.userID] = new AlertView { Label = "Firing a gun in public", Witness = "Seen by Guard Miller, 32m", Mode = "SEEN", Sev = 3, Added = 2, Rep = -10 }; Popup(p, "crime_alert", 6f); }, true);   // admin preview of the popup
             Fill("crime_alert", FillCrimeAlert); Fill("npc_wanted", FillWanted); Fill("npc_guard_stop", FillGuardStop); Fill("npc_permits", FillPermits);
         }
 
@@ -5693,7 +5717,7 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
             Route("parole", (p, a) => { var d = D(p); var ready = trees.FirstOrDefault(t => TreeSpent(d, t) >= t.MaxPoints); if (ready != null) d.LastTree = ready.Id; Open(p, "prof_parole"); });
             Route("jobs", (p, a) => Open(p, "prof_jobs")); Route("prof", CmdProf);
             Route("wanted", CmdWanted); Route("profadmin", CmdProfAdmin, true);
-            Route("rankup", (p, a) => Popup(p, "prof_levelup", 4f));
+            Route("rankup", (p, a) => Popup(p, "prof_levelup", 4f), true);   // admin preview of the popup
             Fill("rap_sheet", FillRap); Fill("prof_jobs", FillJobs); Fill("prof_skills", FillSkills); Fill("prof_parole", FillParole);
             Fill("most_wanted", FillMostWanted); Fill("prof_admin", FillProfAdmin); Fill("prof_levelup", FillLevelUp);
             ProfLoad();
@@ -5911,7 +5935,7 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
                 case "quit": if (d.Job == "") break; Msg(p, "You quit " + JobName(d.Job) + ". Job XP is kept."); d.Job = ""; d.JobSince = Now(); HudDirty(p); break;
                 case "info":
                 {
-                    if (d.Job == "") { Msg(p, "No job. /jobs to pick one."); return; }
+                    if (d.Job == "") { Msg(p, "No job yet. Pick one."); Open(p, "prof_jobs"); return; }
                     var l = JobLevelOf(d, d.Job); long xp; d.JobXp.TryGetValue(d.Job, out xp);
                     Msg(p, JobName(d.Job) + " level " + l + ": " + (xp - JobXpFor(l)) + " / " + (JobXpFor(l + 1) - JobXpFor(l)) + " XP. Pay in " + ((int)PN("pay_every") - d.PayBank) + " min of work. Perks: " + l / 5 + ".");
                     return;
@@ -6539,7 +6563,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             QuestsLoad();
             Route("quests", (p, a) => { var v = QV(p); if (Arg(a, 0) == "job") { v.AvailFilter = "job"; Open(p, "quest_log_avail"); return; } v.AvailFilter = ""; var t = TrackedQuest(p); v.Sel = t != null ? t.Id : ""; Open(p, "quest_log"); });
             Route("quest", CmdQuest); Route("missions", CmdMissions);
-            Route("questdone", (p, a) => { lastDone[p.userID] = new DoneView { Id = quests.Count > 0 ? quests[0].Id : "", Branch = "a", Rep = 120, Path = 40 }; Open(p, "quest_done"); });
+            Route("questdone", (p, a) => { lastDone[p.userID] = new DoneView { Id = quests.Count > 0 ? quests[0].Id : "", Branch = "a", Rep = 120, Path = 40 }; Open(p, "quest_done"); }, true);   // admin preview of the popup
             Route("questadmin", (p, a) => { var v = QA(p); if (v.Draft == null && quests.Count > 0) QaLoad(v, quests[0]); Open(p, "quest_admin"); }, true);
             Route("qa", CmdQa, true); Route("story", CmdStory, true); Route("path", CmdPath, true);
             Fill("quest_log", FillQuestLog); Fill("quest_log_avail", FillQuestAvail); Fill("quest_log_done", FillQuestDone); Fill("quest_offer", FillOffer);

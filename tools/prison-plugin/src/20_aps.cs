@@ -76,8 +76,8 @@
             Route("aps", CmdAps);
             Route("myapt", (p, a) => { if (AptOf(p.userID) == null) { Msg(p, "You have no apartment yet. Here are the free ones."); Open(p, "aps_browse"); } else Open(p, "aps_mine"); });
             Route("apsadmin", (p, a) => Open(p, "aps_admin"), true);
-            Route("rentprompt", (p, a) => Popup(p, "aps_prompt", 5f));
-            Route("rentdue", (p, a) => Popup(p, "aps_evict_warning", 10f));
+            Route("rentprompt", (p, a) => Popup(p, "aps_prompt", 5f), true);   // admin preview of the popup
+            Route("rentdue", (p, a) => Popup(p, "aps_evict_warning", 10f), true);   // admin preview of the popup
             Fill("aps_prompt", FillApsPrompt); Fill("aps_rent", FillApsRent); Fill("aps_browse", FillApsBrowse); Fill("aps_details", FillApsDetails);
             Fill("aps_mine", FillApsMine); Fill("aps_keys", FillApsKeys); Fill("aps_upgrade", FillApsUpgrade); Fill("aps_leave", FillApsLeave);
             Fill("aps_evict_warning", FillApsWarn); Fill("aps_admin", FillApsAdmin);
@@ -353,7 +353,7 @@
                 if (a.PaidUntil < now && a.Overdue == 0)
                 {
                     a.Overdue = now; a.Late++; AptLog(a, "Rent ran out");
-                    var p = BasePlayer.FindByID(a.Owner); if (p != null) { Msg(p, "Your rent ran out. Pay with /myapt within " + cfg.GraceHours + " h or you are evicted."); a.LastWarn = 0; }
+                    var p = BasePlayer.FindByID(a.Owner); if (p != null) { Msg(p, "Your rent ran out. Pay within " + cfg.GraceHours + " h or you are evicted."); Popup(p, "aps_evict_warning", 10f); a.LastWarn = 0; }
                     Log("aps", DoorOf(a).Label + " rent overdue (" + a.OwnerName + ")");
                 }
                 if (a.Overdue > 0 && now - a.Overdue > cfg.GraceHours * 3600L) Evict(a, "rent not paid");
@@ -427,7 +427,7 @@
                 case "admin": ApsAdmin(p, a.Skip(1).ToArray()); return;
             }
             // everything below needs an apartment
-            if (me == null) { Msg(p, "You have no apartment. /aps to rent one."); return; }
+            if (me == null) { Msg(p, "You have no apartment yet. Here are the free ones."); AV(p).Page = 0; Open(p, "aps_browse"); return; }
             switch (Arg(a, 0))
             {
                 case "pay":
@@ -528,7 +528,7 @@
             var v = AV(p);
             if (!d.Enabled || d.NpcHome) { Msg(p, "This one isn't for rent."); return; }
             if (d.Apt != 0) { Msg(p, d.Label + " is already rented."); return; }
-            if (AptOf(p.userID) != null) { Msg(p, "You already rent a place. Give it back first (/myapt)."); return; }
+            if (AptOf(p.userID) != null) { Msg(p, "You already rent a place. Give it back first."); Open(p, "aps_mine"); return; }
             if (d.ReservedFor != 0 && d.ReservedFor != p.userID && d.ReservedUntil > Now()) { Msg(p, d.Label + " is held for someone on the waitlist for " + Dur(d.ReservedUntil - Now()) + "."); return; }
             if (d.Type == "vip" && !IsVip(p)) { Msg(p, "VIP doors need VIP."); return; }
             if (IsJailed(p.userID)) { Msg(p, "Not from a jail cell."); return; }
