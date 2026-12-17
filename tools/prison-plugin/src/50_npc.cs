@@ -824,6 +824,22 @@
             ["goal"] = "iVBORw0KGgoAAAANSUhEUgAAAIAAAABAAQMAAADoGO08AAAABlBMVEX///8oqkaoy3TgAAAAfklEQVR42t2TQQ7AIAgEd40Hjj6Bp/g0v9wX0IsYmxQ5txzMhgyQhUjDMwp+n7hIUraErCcqqQDQTkQBAD0RBID+TsDMzGwsFXnps0/sVpeKiDb9xIT4OkKi+jq2YXouobsP7dtwEZ6yMzu2loxoNSNEMqK2jCiaEewuvvsJbxfrIN/IO86LAAAAAElFTkSuQmCC",
         };
         // one marker per player and kind: a new one replaces (moves) the old
+        // FileStorage.Store changed its argument order between Rust versions: find it by parameter types so any version works
+        static System.Reflection.MethodInfo storeMi;
+        uint StorePng(byte[] data, NetworkableId id)
+        {
+            if (storeMi == null) storeMi = typeof(FileStorage).GetMethods().FirstOrDefault(m => m.Name == "Store" && m.GetParameters().Any(x => x.ParameterType == typeof(byte[])));
+            if (storeMi == null) return 0;
+            var ps = storeMi.GetParameters(); var args = new object[ps.Length];
+            for (int i = 0; i < ps.Length; i++)
+            {
+                var t = ps[i].ParameterType;
+                args[i] = t == typeof(byte[]) ? (object)data : t == typeof(FileStorage.Type) ? (object)FileStorage.Type.png : t == typeof(NetworkableId) ? (object)id
+                        : t == typeof(uint) ? (object)0u : ps[i].HasDefaultValue ? ps[i].DefaultValue : (t.IsValueType ? Activator.CreateInstance(t) : null);
+            }
+            var r = storeMi.Invoke(FileStorage.server, args);
+            return r is uint ? (uint)r : 0;
+        }
         void MarkerShow(BasePlayer p, Vector3 pos, string kind, float secs)
         {
             if (!Real(p) || !p.IsConnected || unloading) return;
@@ -853,7 +869,7 @@
                 if (sign != null)
                 {
                     if (sign.textureIDs == null || sign.textureIDs.Length == 0) sign.textureIDs = new uint[1];
-                    sign.textureIDs[0] = FileStorage.server.Store(Convert.FromBase64String(MarkPng[png]), FileStorage.Type.png, sign.net.ID, 0u);
+                    sign.textureIDs[0] = StorePng(Convert.FromBase64String(MarkPng[png]), sign.net.ID);
                     sign.SetFlag(BaseEntity.Flags.Locked, true);
                 }
                 e.SendNetworkUpdate();
