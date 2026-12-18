@@ -20,7 +20,7 @@
             public Dictionary<ulong, long> Keys = new Dictionary<ulong, long>(); public Dictionary<ulong, long> KeysTaken = new Dictionary<ulong, long>();
             public List<string> Log = new List<string>(); public Dictionary<string, ulong> Shell = new Dictionary<string, ulong>();
             public uint BuildingId; public ulong Gate; public List<ulong> ExitGates = new List<ulong>(); public List<BPiece> Pieces = new List<BPiece>();
-            public List<ulong> Extras = new List<ulong>();
+            public List<ulong> Extras = new List<ulong>(); public int SkyV;   // SkyV 2 = built in the new corners
         }
         class Locker { public ulong Owner; public long Until; public string From = ""; public List<string> Items = new List<string>(); }
         class ApsFile { public int NextDoor = 1, NextApt = 1; public Dictionary<int, AptDoor> Doors = new Dictionary<int, AptDoor>(); public Dictionary<int, Apt> Apts = new Dictionary<int, Apt>(); public List<Locker> Lockers = new List<Locker>(); public string TakenDay = ""; public long TakenToday; }
@@ -122,6 +122,7 @@
                 if (a.Gate != 0) gateByNet[a.Gate] = a.Id;
                 foreach (var g in a.ExitGates) gateByNet[g] = a.Id;
                 foreach (var n in a.Shell.Values) protectedNet.Add(n);
+                if (a.SkyV < 2) { if (a.Shell.Count > 0) SkyMove(a); else a.SkyV = 2; }
                 bool missing = a.Shell.Count == 0 || a.Shell.Values.Any(n => BaseNetworkable.serverEntities.Find(new NetworkableId(n)) == null);
                 if (missing) BuildShell(a, null);
                 AutoZonesFor(a);
@@ -147,11 +148,38 @@
                      PWindow = "assets/prefabs/building core/wall.window/wall.window.prefab", PStairs = "assets/prefabs/building core/stairs.u/block.stair.ushape.prefab";
         static string DoorPrefab(string tier) { return tier == "hqm" ? "assets/prefabs/building/door.hinged/door.hinged.toptier.prefab" : tier == "metal" ? "assets/prefabs/building/door.hinged/door.hinged.metal.prefab" : "assets/prefabs/building/door.hinged/door.hinged.wood.prefab"; }
 
+        // past the map edge, off the north-west, north-east and south-east corners in turn (the south-west one is left alone):
+        // each corner fills a grid 6 wide that grows outwards, so nobody on the map stands under an apartment
         Vector3 Origin(Apt a)
+        {
+            float half = TerrainMeta.Size.x > 0 ? TerrainMeta.Size.x / 2f : 2000f, s = cfg.SkySlot;
+            int corner = a.Slot % 3, j = a.Slot / 3, col = j % 6, row = j / 6;
+            float sx = corner == 0 ? -1f : 1f, sz = corner == 2 ? -1f : 1f;
+            float x = sx > 0 ? half + 150f + col * s : -half - 150f - (col + 1) * s;
+            float z = sz > 0 ? half + 150f + row * s : -half - 150f - (row + 1) * s;
+            return new Vector3(x, cfg.SkyHeight, z);
+        }
+        Vector3 OldOrigin(Apt a)   // before 2026-12-18: one row along the south edge from the west
         {
             float half = TerrainMeta.Size.x > 0 ? TerrainMeta.Size.x / 2f : 2000f;
             int perRow = Math.Max(1, (int)((half * 2f - 200f) / cfg.SkySlot));
             return new Vector3(-half + 100f + (a.Slot % perRow) * cfg.SkySlot, cfg.SkyHeight, -half - 150f - (a.Slot / perRow) * cfg.SkySlot);
+        }
+        // an apartment built at the old spot moves (shell, pieces, furniture) to its corner spot
+        void SkyMove(Apt a)
+        {
+            var from = OldOrigin(a); var delta = Origin(a) - from; float w = SizeW(a.Size) * 3f, hgt = SizeFloors(a.Size) * 3f;
+            var list = new List<BaseEntity>(); Vis.Entities(from + new Vector3(w / 2f, hgt / 2f, w / 2f), w * 0.75f + hgt, list);
+            var ids = new HashSet<ulong>(a.Shell.Values.Concat(a.Pieces.SelectMany(x => new[] { x.Net, x.Net2 })));
+            foreach (var n in ids) { var e = BaseNetworkable.serverEntities.Find(new NetworkableId(n)) as BaseEntity; if (e != null) list.Add(e); }
+            foreach (var e in list.Distinct())
+            {
+                if (e == null || e.IsDestroyed || e is BasePlayer || e.HasParent()) continue;
+                var q = e.transform.position - from;
+                if (q.x < -3f || q.z < -3f || q.x > w + 3f || q.z > w + 3f || q.y < -3f || q.y > hgt + 6f) continue;
+                e.transform.position += delta; e.UpdateNetworkGroup(); e.SendNetworkUpdateImmediate();
+            }
+            a.SkyV = 2;
         }
         int FreeSlot() { var used = new HashSet<int>(apsData.Apts.Values.Select(x => x.Slot)); int s = 0; while (used.Contains(s)) s++; return s; }
         Vector3 InsideSpot(Apt a) { var w = SizeW(a.Size); return Origin(a) + new Vector3((w / 2) * 3f + 1.5f, 0.3f, 2.2f); }
@@ -188,8 +216,24 @@
                     parts.Add(new ShellPart { Key = "we" + i + "_" + s, Prefab = PWall, Tier = wg, Pos = o + new Vector3(n * 3f, y, i * 3f + 1.5f), Yaw = 0f });
                     if (gate) parts.Add(new ShellPart { Key = "gate", Prefab = PGate, Pos = o + new Vector3(i * 3f + 1.5f, y, 0f), Yaw = 90f, Block = false });
                     if (exit) parts.Add(new ShellPart { Key = "exit" + i, Prefab = PGate, Pos = o + new Vector3(i * 3f + 1.5f, y, n * 3f), Yaw = 270f, Block = false });
+                    // behind the bars of a gate: a dark metal wall 0.22 m out, so you see a wall instead of the sky
+                    if (gate) parts.Add(new ShellPart { Key = "dark", Prefab = PWall, Tier = "metal", Pos = o + new Vector3(i * 3f + 1.5f, y, -0.22f), Yaw = 90f });
+                    if (exit) parts.Add(new ShellPart { Key = "dark" + i, Prefab = PWall, Tier = "metal", Pos = o + new Vector3(i * 3f + 1.5f, y, n * 3f + 0.22f), Yaw = 270f });
                 }
+            // the airlock (like the old APS): the square inside the gate gets walls on both sides and a second cell door
+            // on its far side, open to everyone, so whoever comes in stands in a closed box first
+            parts.Add(new ShellPart { Key = "air_w", Prefab = PWall, Tier = "metal", Pos = o + new Vector3(gateX * 3f, 0f, 1.5f), Yaw = 180f });
+            parts.Add(new ShellPart { Key = "air_e", Prefab = PWall, Tier = "metal", Pos = o + new Vector3(gateX * 3f + 3f, 0f, 1.5f), Yaw = 0f });
+            parts.Add(new ShellPart { Key = "air_f", Prefab = PFrame, Tier = "metal", Pos = o + new Vector3(gateX * 3f + 1.5f, 0f, 3f), Yaw = 270f });
+            parts.Add(new ShellPart { Key = "air_door", Prefab = PGate, Pos = o + new Vector3(gateX * 3f + 1.5f, 0f, 3f), Yaw = 270f, Block = false });
             return parts;
+        }
+        // nothing may be placed in the airlock (so no trap waits at the door)
+        bool InAirlock(Vector3 pos)
+        {
+            var a = AptAt(pos); if (a == null) return false;
+            var q = pos - Origin(a); float gx = SizeW(a.Size) / 2 * 3f;
+            return q.y < 3f && q.x > gx - 0.2f && q.x < gx + 3.2f && q.z < 3.2f;
         }
 
         readonly Dictionary<int, Coroutine> buildRoutines = new Dictionary<int, Coroutine>();

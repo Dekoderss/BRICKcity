@@ -242,7 +242,9 @@
         object CanDeployItem(BasePlayer p, Deployer dep, NetworkableId id)
         {
             var t = BaseNetworkable.serverEntities.Find(id) as global::Door;
-            if (t == null || t.net == null || !doorByNet.ContainsKey(t.net.ID.Value)) return null;
+            if (t == null || t.net == null) return null;
+            if (protectedNet.Contains(t.net.ID.Value) && !doorByNet.ContainsKey(t.net.ID.Value)) { Msg(p, "The airlock door stays open to everyone: no locks on it."); return false; }
+            if (!doorByNet.ContainsKey(t.net.ID.Value)) return null;
             Msg(p, "City doors have their own lock. Renters manage it in /mydoors.");
             return false;
         }
