@@ -104,7 +104,7 @@
             unloading = true;
             SaveAll();
             NpcStop(); MarkersStop(); ApsStop(); PianoStop(); PianoUiStop();
-            foreach (var p in BasePlayer.activePlayerList) { CuiHelper.DestroyUi(p, "bcp.settings"); foreach (var id in menus.Keys) CuiHelper.DestroyUi(p, Prefix + "." + id); }
+            foreach (var p in BasePlayer.activePlayerList) { CuiHelper.DestroyUi(p, "bcp.settings"); CuiHelper.DestroyUi(p, "bcp.doors"); CuiHelper.DestroyUi(p, "bcp.mine"); foreach (var id in menus.Keys) CuiHelper.DestroyUi(p, Prefix + "." + id); }
         }
         void OnServerSave() { SaveAll(); }
         void SaveAll()
@@ -189,6 +189,7 @@
             if (p == null || input == null || !Real(p)) return;
             if (input.WasJustPressed(BUTTON.USE))
             {
+                if (DoorPickUse(p)) return;
                 if (AnyMenu(p)) return;
                 if (NpcUse(p)) return;
                 if (PropUse(p)) return;
