@@ -165,7 +165,34 @@ def prof_skills(els):
         out.append(e)
     return out
 
+def aps_admin(els):
+    # the door list, its tabs and pager are drawn in code (FillApsAdmin in 21_apsadmin.cs): scroll list, one FILTER button,
+    # SELECT / DELETE / RELOAD / ACTIONS. Five stat cards make room for a sixth (rent since wipe), calm /bca colours.
+    P2 = els[0]['name'] + '.'; gone = set(); out = []
+    drop = ('tab_', 'table_header_', 'row_', 'table_footer_', 'prev_page_', 'next_page_', 'subtitle_')
+    for e in els:
+        n = e['name'][len(P2):]
+        head_text = e['parent'] == P2 + 'frame' and n.startswith('text_') and rt(e)['offsetmin'].endswith('-188')
+        if e['parent'] in gone or n.startswith(drop) or head_text:
+            gone.add(e['name']); continue
+        out.append(e)
+    stats = [e for e in out if e['parent'] == P2 + 'frame' and e['name'][len(P2):].startswith('stat_')]
+    for i, e in enumerate(stats):
+        r = rt(e); x = 16 + i * 163; r['offsetmin'], r['offsetmax'] = fmt(x, -125.33), fmt(x + 153, -66.67)
+        for c in out:
+            if c['parent'] == e['name'] and comp(c, 'UnityEngine.UI.Text'): rt(c)['offsetmax'] = fmt(145, xy(rt(c)['offsetmax'])[1])
+    for e in out:
+        if e['name'] == P2 + 'title_v2xzy2': rt(e)['offsetmin'], rt(e)['offsetmax'] = '58.67 -34.67', '866.67 -13.33'   # no subtitle: centre the title
+        for c in e['components']:
+            if 'color' not in c or c['type'] == 'RectTransform': continue
+            if c['type'] == 'UnityEngine.UI.Outline': c['color'] = '0 0 0 0.6'; continue
+            rgb, a = c['color'].rsplit(' ', 1); c['color'] = HUD_MAP.get(rgb, rgb) + ' ' + a
+            for k in ('normalColor', 'highlightedColor', 'pressedColor', 'selectedColor'):
+                if k in c: rgb, a = c[k].rsplit(' ', 1); c[k] = HUD_MAP.get(rgb, rgb) + ' ' + a
+    return out
+
 def apply(menu_id, els):
+    if menu_id == 'aps_admin': return aps_admin(els)
     if menu_id == 'prof_skills': return prof_skills(els)
     if menu_id == 'aps_rent': return aps_rent(els)
     if menu_id == 'hub_admin': return hub_admin(els)[0]

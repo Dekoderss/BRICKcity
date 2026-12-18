@@ -23,7 +23,7 @@
             public List<ulong> Extras = new List<ulong>(); public int SkyV;   // SkyV 2 = built in the new corners
         }
         class Locker { public ulong Owner; public long Until; public string From = ""; public List<string> Items = new List<string>(); }
-        class ApsFile { public int NextDoor = 1, NextApt = 1; public Dictionary<int, AptDoor> Doors = new Dictionary<int, AptDoor>(); public Dictionary<int, Apt> Apts = new Dictionary<int, Apt>(); public List<Locker> Lockers = new List<Locker>(); public string TakenDay = ""; public long TakenToday; }
+        partial class ApsFile { public int NextDoor = 1, NextApt = 1; public Dictionary<int, AptDoor> Doors = new Dictionary<int, AptDoor>(); public Dictionary<int, Apt> Apts = new Dictionary<int, Apt>(); public List<Locker> Lockers = new List<Locker>(); public string TakenDay = ""; public long TakenToday; }
         ApsFile apsData;
         class Design { public string Name = "", Size = "small", Kind = "D"; public bool Shown = true; public string WallGrade = "stone", FloorGrade = "stone"; public List<BPiece> Plan = new List<BPiece>(); }
         readonly List<Design> designs = new List<Design>();
@@ -64,7 +64,7 @@
         bool CanEnterDoor(int doorId, ulong id) { AptDoor d; return apsData.Doors.TryGetValue(doorId, out d) && CanEnter(AptOfDoor(d), id); }
 
         // ---------- per-player session
-        class ApsView { public string Filter = "all", Search = "", AdminFilter = "all"; public int Page, AdminPage, Days = 1, Door, AdminSel; public long ArmAt; public string ArmWhat = ""; }
+        partial class ApsView { public string Filter = "all", Search = "", AdminFilter = "all", AdminSearch = ""; public int Page, AdminPage, Days = 1, Door, AdminSel; public long ArmAt; public string ArmWhat = ""; }
         readonly Dictionary<ulong, ApsView> apsViews = new Dictionary<ulong, ApsView>();
         ApsView AV(BasePlayer p) { ApsView v; if (!apsViews.TryGetValue(p.userID, out v)) apsViews[p.userID] = v = new ApsView(); return v; }
 
@@ -79,7 +79,7 @@
             apsData = Load<ApsFile>("apartments");
             Route("aps", CmdAps); DoorsInit();
             Route("myapt", (p, a) => MyDoorsDraw(p, 0));
-            Route("apsadmin", (p, a) => DoorsDraw(p), true);
+            Route("apsadmin", (p, a) => AaOpen(p), true);
             Route("rentprompt", (p, a) => Popup(p, "aps_prompt", 5f), true);   // admin preview of the popup
             Route("rentdue", (p, a) => Popup(p, "aps_evict_warning", 10f), true);   // admin preview of the popup
             Fill("aps_prompt", FillApsPrompt); Fill("aps_rent", FillApsRent); Fill("aps_browse", FillApsBrowse); Fill("aps_details", FillApsDetails);
@@ -128,6 +128,7 @@
                 AutoZonesFor(a);
             }
             var day = DateTime.Now.ToString("yyyy-MM-dd"); if (apsData.TakenDay != day) { apsData.TakenDay = day; apsData.TakenToday = 0; }
+            WipeCheck();
         }
         void ApsStop() { foreach (var c in buildRoutines.Values) if (c != null) ServerMgr.Instance.StopCoroutine(c); }
 
@@ -166,21 +167,7 @@
             return new Vector3(-half + 100f + (a.Slot % perRow) * cfg.SkySlot, cfg.SkyHeight, -half - 150f - (a.Slot / perRow) * cfg.SkySlot);
         }
         // an apartment built at the old spot moves (shell, pieces, furniture) to its corner spot
-        void SkyMove(Apt a)
-        {
-            var from = OldOrigin(a); var delta = Origin(a) - from; float w = SizeW(a.Size) * 3f, hgt = SizeFloors(a.Size) * 3f;
-            var list = new List<BaseEntity>(); Vis.Entities(from + new Vector3(w / 2f, hgt / 2f, w / 2f), w * 0.75f + hgt, list);
-            var ids = new HashSet<ulong>(a.Shell.Values.Concat(a.Pieces.SelectMany(x => new[] { x.Net, x.Net2 })));
-            foreach (var n in ids) { var e = BaseNetworkable.serverEntities.Find(new NetworkableId(n)) as BaseEntity; if (e != null) list.Add(e); }
-            foreach (var e in list.Distinct())
-            {
-                if (e == null || e.IsDestroyed || e is BasePlayer || e.HasParent()) continue;
-                var q = e.transform.position - from;
-                if (q.x < -3f || q.z < -3f || q.x > w + 3f || q.z > w + 3f || q.y < -3f || q.y > hgt + 6f) continue;
-                e.transform.position += delta; e.UpdateNetworkGroup(); e.SendNetworkUpdateImmediate();
-            }
-            a.SkyV = 2;
-        }
+        void SkyMove(Apt a) { MoveRoom(a, OldOrigin(a), Origin(a)); a.SkyV = 2; }
         int FreeSlot() { var used = new HashSet<int>(apsData.Apts.Values.Select(x => x.Slot)); int s = 0; while (used.Contains(s)) s++; return s; }
         Vector3 InsideSpot(Apt a) { var w = SizeW(a.Size); return Origin(a) + new Vector3((w / 2) * 3f + 1.5f, 0.3f, 2.2f); }
         Apt AptAt(Vector3 pos)
@@ -476,7 +463,7 @@
                     foreach (var l in mine) { foreach (var s in l.Items) { var x = s.Split(':'); ulong sk; ulong.TryParse(x.Length > 2 ? x[2] : "0", out sk); Give(p, x[0], int.Parse(x[1]), sk); } apsData.Lockers.Remove(l); }
                     Msg(p, "You collected your things from the storage locker."); return;
                 }
-                case "admin": if (!IsAdmin(p)) return; if (a.Length > 1) ApsAdmin(p, a.Skip(1).ToArray()); else DoorsDraw(p); return;
+                case "admin": if (!IsAdmin(p)) return; if (a.Length > 1) ApsAdmin(p, a.Skip(1).ToArray()); else AaOpen(p); return;
                 case "select": if (IsAdmin(p)) CmdDoorSelect(p, a.Skip(1).ToArray()); return;
                 case "doors": if (IsAdmin(p)) DoorsDraw(p); return;
             }
@@ -491,7 +478,7 @@
                     days = Math.Min(days, (int)((max - from) / 86400));
                     if (days <= 0) { Msg(p, "You can pay at most " + cfg.MaxDaysAhead + " days ahead."); return; }
                     if (!TakeCash(p, (long)rent * days, "rent")) { Msg(p, "Not enough cash: " + days + " day(s) cost " + Money((long)rent * days) + "."); return; }
-                    me.PaidUntil = from + days * 86400L; me.Overdue = 0; me.TotalPaid += (long)rent * days; TakenToday((long)rent * days);
+                    me.PaidUntil = from + days * 86400L; me.Overdue = 0; me.TotalPaid += (long)rent * days; RentPaid(p.userID, p.displayName, (long)rent * days);
                     AptLog(me, "Paid rent  +" + days + " day" + (days > 1 ? "s" : "") + "|-" + Money((long)rent * days));
                     Msg(p, "Paid " + days + " day(s). Rent runs until " + Date(me.PaidUntil) + ".");
                     Close(p, "aps_evict_warning"); Refresh(p, "aps_mine"); return;
@@ -595,7 +582,7 @@
             int rent = RentFor(a, p); long total = (long)rent * v.Days + rent;
             if (!TakeCash(p, total, "rent " + d.Label)) { Msg(p, "Not enough cash: you need " + Money(total) + ", you have " + Money(D(p).Cash) + "."); Refresh(p, "aps_rent"); return; }
             apsData.NextApt++;
-            a.PaidUntil = Now() + v.Days * 86400L; a.Deposit = rent; a.TotalPaid = total; TakenToday(total);
+            a.PaidUntil = Now() + v.Days * 86400L; a.Deposit = rent; a.TotalPaid = total; RentPaid(p.userID, p.displayName, total);
             apsData.Apts[a.Id] = a; d.Apt = a.Id; d.Renters++; d.ReservedFor = 0; d.Wait.Remove(p.userID);
             foreach (var bp in (designs.FirstOrDefault(x => x.Size == a.Size && x.Shown) ?? new Design()).Plan) a.Pieces.Add(new BPiece { X = bp.X, Y = bp.Y, F = bp.F, Rot = bp.Rot, Piece = bp.Piece, Tier = bp.Tier });
             AptLog(a, "Rented, deposit held|-" + Money(total));
@@ -792,10 +779,8 @@
             var v = AV(p); AptDoor d;
             switch (Arg(a, 0))
             {
-                case "": Open(p, "aps_admin"); return;
-                case "filter": v.AdminFilter = Arg(a, 1, "all"); v.AdminPage = 0; break;
-                case "page": v.AdminPage += Arg(a, 1) == "prev" ? -1 : 1; break;
-                case "edit": v.AdminSel = ArgInt(a, 1); if (apsData.Doors.TryGetValue(v.AdminSel, out d)) Msg(p, "Editing #" + d.Id + " " + d.Label + ". Type rent, label or design on the right and press Enter. /aps admin type <cell|apartment|vip>, /aps admin block <name>, /aps admin disable."); break;
+                case "": AaOpen(p); return;
+                case "edit": v.AdminSel = ArgInt(a, 1); if (v.AdminSel != 0) v.Last = v.AdminSel; if (apsData.Doors.TryGetValue(v.AdminSel, out d)) Msg(p, "Editing #" + d.Id + " " + d.Label + ". Type rent, label or design on the right and press Enter. /aps admin type <cell|apartment|vip>, /aps admin block <name>, /aps admin disable."); break;
                 case "adddoor":
                 case "create":
                 {
@@ -840,7 +825,11 @@
                     else { foreach (var x in apsData.Doors.Values.Where(x => x.Auto && x.Apt == 0)) x.Enabled = false; Msg(p, "Default houses OFF: free auto-added doors are disabled."); }
                     break;
                 }
-                default: Msg(p, "aps admin: filter, page, edit <id>, adddoor, create, rent, label, design, type, block, disable, remove, lockspot, evict <id>, reset <id>, reload, homes, houses toggle"); break;
+                default:
+                {
+                    var r = ApsAdminMore(p, v, a); if (r == true) break; if (r == false) { ApsSave(); return; }
+                    Msg(p, "aps admin: filter, sort, search, selmode, pick, delete, reload, bulk, backups, edit <id>, adddoor, create, rent, label, design, type, block, disable, remove, lockspot, evict <id>, reset <id>, reload, homes, houses toggle"); return;
+                }
             }
             ApsSave(); Refresh(p, "aps_admin");
         }
@@ -858,46 +847,3 @@
             ApsSave(); return d;
         }
 
-        void FillApsAdmin(BasePlayer p, View v)
-        {
-            var s = AV(p); var now = Now();
-            var all = apsData.Doors.Values.ToList();
-            v.Text("id3o4l", all.Count).Text("vovxlp", all.Count(x => x.Apt != 0)).Text("fhjdvr", all.Count(x => x.Apt == 0 && x.Enabled && !x.NpcHome))
-             .Text("y43c3l", apsData.Apts.Values.Count(x => x.Overdue > 0)).Text("56zoip", Money(apsData.Apts.Values.Sum(x => (long)RentFor(x))));
-            var omme = "omme5u"; v.Text(omme, "RENT / DAY  (today " + Money(apsData.TakenToday) + ")");
-            var tabs = new Dictionary<string, string> { { "rwup2y", "all" }, { "pad8z2", "rented" }, { "wr7zfa", "free" }, { "5leyig", "overdue" }, { "uj8o0b", "disabled" } };
-            foreach (var t in tabs) v.Color(t.Key, Tab(s.AdminFilter == t.Value));
-            IEnumerable<AptDoor> q = all;
-            if (s.AdminFilter == "rented") q = q.Where(x => x.Apt != 0); else if (s.AdminFilter == "free") q = q.Where(x => x.Apt == 0 && x.Enabled);
-            else if (s.AdminFilter == "overdue") q = q.Where(x => AptOfDoor(x) != null && AptOfDoor(x).Overdue > 0); else if (s.AdminFilter == "disabled") q = q.Where(x => !x.Enabled || x.NpcHome);
-            var list = q.OrderBy(x => x.Id).ToList(); int pages = Math.Max(1, (list.Count + 9) / 10); s.AdminPage = Mathf.Clamp(s.AdminPage, 0, pages - 1);
-            string[] roots = { "cj88ns", "s6a2dx", "jdmd8u", "a2c91c", "1z6365", "9krmo3", "a5ceg2", "50xa70", "lu08ui", "fx8gti" };
-            string[] idC = N("aps_admin", "ID"), apC = N("aps_admin", "Apartment"), blC = N("aps_admin", "Block"), owC = N("aps_admin", "Owner"), pill = N("aps_admin", "Pill text"), rnC = N("aps_admin", "Rent"), pdC = N("aps_admin", "Paid");
-            for (int i = 0; i < 10; i++)
-            {
-                int k = s.AdminPage * 10 + i;
-                if (k >= list.Count) { v.Hidden(roots[i]); continue; }
-                var d = list[k]; var apt = AptOfDoor(d); var st = Status(d); var root = roots[i];
-                Func<string[], string> inRow = arr => arr.FirstOrDefault(x => IsInside("aps_admin", x, root));
-                v.Text(inRow(idC), "#" + d.Id).Text(inRow(apC), d.Label + (d.Id == s.AdminSel ? "  <" : "")).Text(inRow(blC), d.Block).Text(inRow(owC), apt != null ? apt.OwnerName : "-");
-                var pl = inRow(pill); v.Text(pl, st).TextColor(pl, StatusColor(st));
-                v.Text(inRow(rnC), Money(DoorRent(d))).Text(inRow(pdC), apt == null ? "-" : apt.PaidUntil > now ? Dur(apt.PaidUntil - now) : "-" + Dur(now - apt.PaidUntil));
-                foreach (var b in menus["aps_admin"].Els.Where(e => e.Role == "" && e.Id != null && e.Obj.ToString().Contains("UnityEngine.UI.Button") && e.Parent == menus["aps_admin"].ById[root][0].Name).Select(e => e.Id))
-                {
-                    var cmdText = (string)menus["aps_admin"].ById[b][0].Obj["components"][0]["command"] ?? "";
-                    var verb = cmdText.Contains(" edit ") ? "edit" : cmdText.Contains(" evict ") ? "evict" : "reset";
-                    v.Command(b, "bcp.c aps admin " + verb + " " + d.Id);
-                    if (verb != "edit" && apt == null) v.Color(b, "0.2 0.2 0.22 0.6");
-                }
-            }
-            v.Text("x6wgmg", "Page " + (s.AdminPage + 1) + " / " + pages + "  -  " + list.Count + " doors" + (list.Count == 0 ? "  -  look at a map door and press ADD DOOR I LOOK AT" : ""));
-            AptDoor sel; apsData.Doors.TryGetValue(s.AdminSel, out sel);
-            v.Text("nkkpl4", sel != null ? "EDIT DOOR #" + sel.Id + " (" + TypeName(sel.Type) + ", block " + sel.Block + ")" : "CREATE FROM DESIGN FILE");
-            v.Input("buj61z", sel != null ? (designs.FirstOrDefault(x => x.Size == DefaultSize(sel.Type)) ?? new Design()).Name : "cellblock_c_starter");
-            v.Input("s6fmwv", sel != null ? DoorRent(sel).ToString() : GetOr(adminInputs, p.userID + "rent"));
-            v.Input("kloh0e", sel != null ? sel.Label : GetOr(adminInputs, p.userID + "label"));
-            v.Color("27qixh", cfg.DefaultHouses ? CGreen : "0.3 0.3 0.32 1").Text("hwzwks", "Default houses " + (cfg.DefaultHouses ? "ON" : "OFF") + " (adds map doors within 250 m)");
-            v.Text("5n5oon", sel != null ? "             DONE EDITING" : "             CREATE APARTMENT");
-            if (sel != null) v.Command("5n5oon", "bcp.c aps admin edit 0");
-            v.Text("5phl95", "Look at a map door, then add it as a\nrentable door. Exit spot = where you stand.\nNPC HOMES marks the selected door as an NPC home.");
-        }

@@ -352,7 +352,7 @@
             if (!TakeCash(p, cost, "business rent " + d.Label)) { Msg(p, "Not enough cash: " + days + " day(s) cost " + Money(cost) + "."); return; }
             var fresh = d.Owner == 0;
             if (fresh) { d.Owner = p.userID; d.OwnerName = p.displayName; d.Keys.Clear(); d.ShopOpen = false; d.ShopName = ""; d.Since = Now(); }
-            d.PaidUntil = from + days * 86400L; d.Overdue = 0; TakenToday(cost);
+            d.PaidUntil = from + days * 86400L; d.Overdue = 0; RentPaid(p.userID, p.displayName, cost);
             DoorLog(d, (fresh ? "Rented by " : "Rent paid by ") + p.displayName + " +" + days + "d");
             Msg(p, (fresh ? "You run " + d.Label + " now. Open it to customers in /mydoors." : "Paid " + days + " day(s).") + " Rent runs until " + Date(d.PaidUntil) + ".");
             Log("aps", p.displayName + (fresh ? " rented business " : " paid business ") + d.Label); ApsSave();

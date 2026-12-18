@@ -355,7 +355,6 @@
             var p = arg.Connection == null ? null : arg.Connection.player as BasePlayer; if (p == null) return;
             var a = new string[arg.Args == null ? 0 : arg.Args.Length]; for (var i = 0; i < a.Length; i++) a[i] = arg.GetString(i); if (a.Length == 0) return;
             if (a[0] == "open" && a.Length > 1 && a[1] == "aps_mine") { CloseTop(p); MyDoorsDraw(p, 0); return; }   // the hub cards open the new door windows
-            if (a[0] == "open" && a.Length > 1 && a[1] == "aps_admin" && IsAdmin(p)) { CloseTop(p); DoorsDraw(p); return; }
             if (a[0] == "open" && a.Length > 1 && menus.ContainsKey(a[1])) { if (CanOpenMenu(p, a[1])) Open(p, a[1]); }
             else if (a[0] == "back") Back(p);
             else if (a[0] == "close") CloseTop(p);

@@ -100,11 +100,16 @@ what was NOT tested in game.
    reaches the client.
 4. **AddUI crash** (`RPC Error in AddUI: Object reference`) after the Piano Man window. The guessed fix (no skin id
    on item icons) is unconfirmed.
-5. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default
+5. **APARTMENTS ADMIN rework** (21_apsadmin.cs, `aps_admin()` in patches.py): the table, filter/sort dropdown, SELECT,
+   DELETE, RELOAD (moves the room to a new sky slot with MoveRoom, repairs the shell, checks walls/things/items after 10 s),
+   ACTIONS (bulk tools, BACKUPS of what was inside) and RENT SINCE WIPE (WipeCheck keys on SaveRestore.SaveCreatedTime;
+   every rent payment goes through RentPaid). /apsadmin, /aps admin and the /bca APS card open it; DOORS rules = /doors.
+   SELECT clicks redraw only the row mark, toolbar and footer so the scroll list keeps its place. Untested in game.
+6. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default
    `piano`), each song has `Instrument` too, and a pianist only plays songs for his own instrument. Placed instruments
    (ItemModDeployable with StaticInstrument) are spawned and he sits at them; held ones (InstrumentTool) go into his
    belt and he plays standing. The held path on an NPC is untested in game.
-6. `tools/prison-plugin/export.json` hard-codes the old fade-in fix. A new export from MENUEshop must keep `fadeIn`
+7. `tools/prison-plugin/export.json` hard-codes the old fade-in fix. A new export from MENUEshop must keep `fadeIn`
    only on each menu's first element, or menus open black.
 
 ## 6. How to add a new idea from the owner
