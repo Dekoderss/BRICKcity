@@ -120,6 +120,13 @@ def hud(menu_id, els):
                 if 'tape-' in c.get('png', ''): a = '%.2f' % (float(a) * 0.4)
                 c['color'] = rgb + ' ' + a
             if t == 'UnityEngine.UI.Text' and c.get('font') in ('lcd.ttf', 'droidsansmono.ttf'): c['font'] = 'robotocondensed-bold.ttf'
+        raw = next((c for c in e['components'] if c['type'] == 'UnityEngine.UI.RawImage' and c.get('png')), None)
+        if raw and any(c['type'] == 'UnityEngine.UI.Outline' for c in e['components']):
+            # Outline drew a hard square edge at the rounded corners: a soft copy of the same shape underneath instead
+            e['components'] = [c for c in e['components'] if c['type'] != 'UnityEngine.UI.Outline']
+            r = rt(e); a, b = xy(r['offsetmin']), xy(r['offsetmax'])
+            out.append({'name': e['name'] + '_sh', 'parent': e['parent'], 'components': [{'type': 'UnityEngine.UI.RawImage', 'color': '0 0 0 0.55', 'png': raw['png']},
+                        {'type': 'RectTransform', 'anchormin': r['anchormin'], 'anchormax': r['anchormax'], 'offsetmin': fmt(a[0] + 1.33, a[1] - 2), 'offsetmax': fmt(b[0] + 1.33, b[1] - 2)}]})
         out.append(e)
         img = next((c for c in e['components'] if c['type'] in ('UnityEngine.UI.RawImage', 'UnityEngine.UI.Image')), None)
         if e['parent'] == root and img and img['color'].startswith(PANEL):   # depth: a hairline of light along the top edge
@@ -127,12 +134,14 @@ def hud(menu_id, els):
                         {'type': 'RectTransform', 'anchormin': '0 1', 'anchormax': '1 1', 'offsetmin': '6 -1', 'offsetmax': '-6 0'}]})
     for e in out:   # accent bars sat on the rounded edge and looked detached: inset them like the main HUD's
         n = e['name'][len(root) + 1:]
-        if menu_id == 'quest_hud' and n.startswith('accent_'): r = rt(e); r['offsetmin'], r['offsetmax'] = '4 -69.33', '6.67 -12'
+        if menu_id == 'quest_hud' and n.startswith('accent_'): r = rt(e); r['offsetmin'], r['offsetmax'] = '4 -106.67', '6.67 -12'
         if menu_id == 'aps_prompt' and n.startswith('prompt_box_') is False and n.startswith('accent_'): r = rt(e); r['offsetmin'], r['offsetmax'] = '4 -59.33', '6.67 -10'
     if menu_id == 'quest_hud':   # the level row repeats the main HUD: drop it, shorten the card
         drop = ('line_', 'level_', 'rep_track', 'rep_fill', 'rep_label', 'rep_value')
         out = [e for e in out if not e['name'][len(root) + 1:].startswith(drop)]
-        r = rt(next(e for e in out if e['name'].startswith(root + '.tracker_') and e['parent'] == root)); r['offsetmin'] = '0 -118.67'
+        for e in out:
+            if e['name'].startswith(root + '.tracker_') and e['parent'] == root:
+                r = rt(e); r['offsetmin'] = '1.33 -120.67' if e['name'].endswith('_sh') else '0 -118.67'
     return out
 
 def aps_rent(els):
