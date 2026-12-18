@@ -149,3 +149,12 @@ what was NOT tested in game.
 - Menu editor and projects: `M:\projectV3\PROJECTSV2\MENUEshopV22` (MENUEshop.exe, projects\Brick City Prison).
 - Old plugins to borrow logic from: BrickCityAPS, Limits, Link, NPC, PROF, Props, Quests, Zones (.cs). The owner
   can send them again.
+
+## Round 5 (2026-12-18): build editor redesign
+- build_editor window is 1160 x 640 (patches.py build_editor_layout). The plugin draws the pieces panel, tool row, piece limit, floor tabs, 10 x 8 grid (57 px cells) and LVL panel in FillBuildEditor (src/25_build.cs); the export keeps header, cost box and bottom buttons.
+- Palette = foundation (Square), triangle, maindoor (Door + airlock: spawns 2 side walls, BPiece.Net3/Net4, killed by KillPiece), stairs.
+- Drag and drop: each piece tile has 3 stacked Draggable copies (filter "bpiece", name bcp.build_editor.dg.<piece>.<n>); each grid cell has a Slot child (bcp.build_editor.L.g<x>_<y>.sl). OnCuiDraggableDrop places the piece. Untested in game: check the argument order (draggedSlot) and that clicks still reach the cells.
+- Floors above 1 open only with stairs below (FloorOpen); removing stairs drops planned pieces upstairs (BuildPrune).
+- LVL = wood free, stone/metal/HQM need Mason rank 1/2/3 (skill homestead.mason, effect build.tier, tier II col 0). TierOpen checks it in the editor and BuildUpgrade.
+- CanChangeGrade returns false inside any apartment for non-admins: hand-built blocks stay at their grade.
+- Rent window: red X, summary card with chips. Doors: MOVE LOCK saves to every ticked door; SHIFT + E in /aps select = all map doors of that model; admin FIX LOCK moves the lock of the picked doors (none picked = re-apply locks everywhere).

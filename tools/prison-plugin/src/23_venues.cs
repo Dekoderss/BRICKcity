@@ -96,7 +96,7 @@
             var des = DesignOf(a); int n = 0;
             if (what == "done" && des != null)
             {
-                var o = Origin(a); var pieces = new HashSet<ulong>(a.Pieces.SelectMany(x => new[] { x.Net, x.Net2 }));
+                var o = Origin(a); var pieces = new HashSet<ulong>(a.Pieces.SelectMany(x => new[] { x.Net, x.Net2, x.Net3, x.Net4 }));
                 des.Interior.Clear();
                 foreach (var e in ThingsIn(a))
                 {

@@ -12,7 +12,7 @@
             [JsonIgnore] public Vector3 Pos { get { return new Vector3(X, Y, Z); } }
             [JsonIgnore] public Vector3 Exit { get { return EX == 0 && EZ == 0 ? new Vector3(X, Y, Z) : new Vector3(EX, EY, EZ); } }
         }
-        class BPiece { public int X, Y, F, Rot; public string Piece = "", Tier = "stone"; public ulong Net, Net2; }
+        class BPiece { public int X, Y, F, Rot; public string Piece = "", Tier = "stone"; public ulong Net, Net2, Net3, Net4; }   // Net3/4 = airlock walls of a main door
         class Apt
         {
             public int Id, Door, Slot, Late, Exits; public ulong Owner; public string OwnerName = "", Size = "small", Pin = "";
@@ -282,6 +282,7 @@
             return e;
         }
         static void KillNet(ulong net) { var e = BaseNetworkable.serverEntities.Find(new NetworkableId(net)) as BaseEntity; if (e != null && !e.IsDestroyed) e.Kill(); }
+        static void KillPiece(BPiece b) { KillNet(b.Net); KillNet(b.Net2); KillNet(b.Net3); KillNet(b.Net4); }
 
         // everything inside the room that is not the shell (furniture, boxes, dropped items)
         List<BaseEntity> ThingsIn(Apt a)
@@ -303,7 +304,7 @@
             }
             if (locker && lk.Items.Count > 0) apsData.Lockers.Add(lk);
             foreach (var n in a.Shell.Values) { KillNet(n); protectedNet.Remove(n); gateByNet.Remove(n); }
-            foreach (var bp in a.Pieces) { KillNet(bp.Net); KillNet(bp.Net2); }
+            foreach (var bp in a.Pieces) { KillPiece(bp); }
             a.Shell.Clear(); a.Pieces.Clear(); a.ExitGates.Clear(); a.Gate = 0;
         }
         static void CollectInto(BaseEntity e, List<string> items)
@@ -533,7 +534,7 @@
                     long extra = (long)(newR - oldR) * Math.Max(0, me.PaidUntil - Now()) / 86400;
                     if (extra > 0) { if (!TakeCash(p, extra, "layout change")) { Msg(p, "The bigger layout costs " + Money(extra) + " for the days you already paid."); return; } me.TotalPaid += extra; RentPaid(p.userID, p.displayName, extra); AptLog(me, "Layout difference|-" + Money(extra)); }
                     var old = me.Size; me.Size = to;
-                    foreach (var bp in me.Pieces.Where(x => x.X >= SizeW(to) || x.Y >= SizeW(to) || x.F > SizeFloors(to)).ToList()) { KillNet(bp.Net); KillNet(bp.Net2); me.Pieces.Remove(bp); }
+                    foreach (var bp in me.Pieces.Where(x => x.X >= SizeW(to) || x.Y >= SizeW(to) || x.F > SizeFloors(to)).ToList()) { KillPiece(bp); me.Pieces.Remove(bp); }
                     if (SizeW(to) < SizeW(old)) foreach (var e in ThingsIn(me).Where(e => { var q = e.transform.position - Origin(me); return q.x > SizeW(to) * 3f || q.z > SizeW(to) * 3f; })) { var lk = new Locker { Owner = me.Owner, Until = Now() + cfg.LockerDays * 86400L }; CollectInto(e, lk.Items); if (lk.Items.Count > 0) apsData.Lockers.Add(lk); e.Kill(); }
                     BuildShell(me, null);
                     AptLog(me, "Layout changed to " + SizeName(to));
@@ -657,7 +658,7 @@
         void FillApsRent(BasePlayer p, View v)
         {
             var d = SelDoor(p); var s = AV(p); var o = v.Raw; const string F0 = "bcp.aps_rent.frame";
-            AaBtn(o, "bcp.aps_rent.L.x", F0, 462, 11, 492, 41, "bcp.ui close", AaBg, "X", 12, PmText);
+            AaBtn(o, "bcp.aps_rent.L.x", F0, 460, 10, 492, 42, "bcp.ui close", "0.62 0.2 0.16 1", "X", 14, "1 1 1 1");   // red close, like the other windows' danger colour
             if (d == null) { v.Text("m0wmba", "NO APARTMENTS YET").Hidden("alt6e0"); o.Add(E("bcp.aps_rent.L.no", F0, Tx("An admin has to mark doors first.", 12, PmDim, "MiddleCenter") + "," + Rt(16, 60, 490, 340))); return; }
             var size = DefaultSize(d.Type); var tmp = new Apt { Door = d.Id, Size = size, Owner = p.userID }; int rent = RentFor(tmp, p);
             var opts = new[] { 1, 3, 7, cfg.MaxDaysAhead }.Where(x => x >= 1 && x <= Math.Max(1, cfg.MaxDaysAhead)).Distinct().OrderBy(x => x).Take(4).ToArray();
@@ -665,11 +666,20 @@
             var plan = RentSession(p, d); long design = plan != null ? PlanCost(plan) : 0;
             long total = (long)rent * s.Days + rent + design; bool can = D(p).Cash >= total && d.Apt == 0;
             v.Text("m0wmba", "RENT " + Up(d.Label));
-            foreach (var id in new[] { "xshnqb", "geauoc", "ltkxqc", "aykbh0" }) v.Move(id, -58);   // no picture: text moves left
-            v.Hidden("n4m2d3").Hidden("l9bv74");
-            v.Text("xshnqb", TypeName(d.Type) + ", " + SizeFloors(size) + " floor" + (SizeFloors(size) > 1 ? "s" : "")).Text("geauoc", SizeW(size) + "x" + SizeW(size) + " squares" + (Happy() ? "   <color=#d9b461>HAPPY HOUR -" + cfg.HappyPct + "%</color>" : ""));
-            v.Text("ltkxqc", Money(rent));
+            v.Hidden("alt6e0");
             const string L = "bcp.aps_rent.L";
+            // what you rent: a card with the kind, size chips and the day price on the right
+            AaBtn(o, L + ".sc", F0, 16, 62, 290, 140, "", "0.15 0.143 0.134 1", "", 10, PmText);
+            const string SC = L + ".sc.b";
+            o.Add(E(L + ".sk", SC, Tx(Up(TypeName(d.Type)), 17, PmText) + "," + Rt(14, 10, 170, 34)));
+            o.Add(E(L + ".sb", SC, Tx(d.Block != "" ? Up(d.Block) + "  -  " + d.Label : d.Label, 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 33, 170, 49)));
+            var chips = new List<string> { SizeFloors(size) + (SizeFloors(size) > 1 ? " FLOORS" : " FLOOR"), SizeW(size) + " x " + SizeW(size) };
+            if (!Happy()) chips.Add(SizeW(size) * 3 + " M WIDE");   // happy hour takes that spot
+            float cx = 14;
+            for (int i = 0; i < chips.Count; i++) { float cw = 12 + chips[i].Length * 6.2f; AaBtn(o, L + ".ch" + i, SC, cx, 52, cx + cw, 70, "", "0.22 0.21 0.196 1", chips[i], 9, PmText); cx += cw + 4; }
+            o.Add(E(L + ".sp", SC, Tx(Money(rent), 24, AaGold, "MiddleRight") + "," + Rt(150, 8, 262, 40)));
+            o.Add(E(L + ".sd", SC, Tx("PER DAY", 9, PmDim, "MiddleRight") + "," + Rt(150, 38, 262, 50)));
+            if (Happy()) AaBtn(o, L + ".hh", SC, 176, 52, 262, 70, "", AaGold, "HAPPY HOUR -" + cfg.HappyPct + "%", 9, AaOnText);
             // pay ahead: solid buttons, the picked one in the accent colour
             o.Add(E(L + ".pl", F0, Tx("PAY AHEAD", 10, PmDim) + "," + Rt(16, 150, 290, 164)));
             float w = (274f - (opts.Length - 1) * 6f) / opts.Length;
@@ -892,7 +902,7 @@
                     if (v.ArmWhat != Arg(a, 0) + d.Id || Now() - v.ArmAt > 5) { v.ArmWhat = Arg(a, 0) + d.Id; v.ArmAt = Now(); Msg(p, "Click " + Up(Arg(a, 0)) + " again within 5 s to confirm for #" + d.Id + "."); break; }
                     v.ArmWhat = "";
                     if (Arg(a, 0) == "evict") { Evict(AptOfDoor(d), "evicted by an admin"); Log("aps", p.displayName + " evicted #" + d.Id); }
-                    else { var apt = AptOfDoor(d); foreach (var e in ThingsIn(apt)) e.Kill(); foreach (var bp in apt.Pieces) { KillNet(bp.Net); KillNet(bp.Net2); } apt.Pieces.Clear(); BuildShell(apt, null); Log("aps", p.displayName + " reset #" + d.Id); Msg(p, "#" + d.Id + " rebuilt empty, renter kept."); }
+                    else { var apt = AptOfDoor(d); foreach (var e in ThingsIn(apt)) e.Kill(); foreach (var bp in apt.Pieces) { KillPiece(bp); } apt.Pieces.Clear(); BuildShell(apt, null); Log("aps", p.displayName + " reset #" + d.Id); Msg(p, "#" + d.Id + " rebuilt empty, renter kept."); }
                     break;
                 case "reload": LoadDesigns(); Msg(p, designs.Count + " designs loaded."); break;
                 case "homes":

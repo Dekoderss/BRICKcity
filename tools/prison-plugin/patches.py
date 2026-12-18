@@ -231,6 +231,27 @@ def aps_admin(els):
 
 CAP = '__PNG_shape-5a5z5eit7lv4.png__'   # 96 px rounded square (radius 16): two caps + a plain middle make any rounded button
 ROUND = ('aps_mine', 'aps_keys', 'aps_upgrade', 'aps_leave', 'aps_browse', 'aps_details', 'build_editor', 'build_confirm', 'build_done', 'build_upgrade', 'build_admin')
+def build_editor_layout(els, P2):
+    # bigger window (1160 x 640): the pieces, grid, floor tabs, LVL panel and status line are drawn by the plugin (FillBuildEditor);
+    # the export keeps the header, the cost box and the bottom buttons, moved to the right column
+    drop = ('palette_', 'tiers_', 'canvas_', 'status_strip_', 'tab_floor_', 'tab_roof_')
+    gone = set(); out = []
+    for e in els:
+        n = e['name'][len(P2):]
+        if e['parent'] in gone or n.startswith(drop): gone.add(e['name']); continue
+        out.append(e)
+    W, H = 1160, 640
+    for e in out:
+        n = e['name'][len(P2):]; r = rt(e)
+        if not r: continue
+        if e['name'] == P2 + 'frame': r['offsetmin'], r['offsetmax'] = fmt(-W / 2, -H / 2), fmt(W / 2, H / 2); continue
+        (x0, y0), (x1, y1) = xy(r['offsetmin']), xy(r['offsetmax'])
+        if n.startswith(('concrete_', 'header_')) and x1 >= 999: r['offsetmax'] = fmt(W, y1); r['offsetmin'] = fmt(x0, -H if n.startswith('concrete_') else y0)
+        elif n.startswith('close_'): r['offsetmin'], r['offsetmax'] = fmt(x0 + 160, y0), fmt(x1 + 160, y1)
+        elif n.startswith(('cost_summary_', 'rotate_', 'undo_', 'clear_', 'review_and_build_')) and e['parent'] == P2 + 'frame':
+            r['offsetmin'], r['offsetmax'] = fmt(x0 + 160, y0 - 67), fmt(x1 + 160, y1 - 67)
+    return out
+
 def bca_round(menu_id, els):
     # BCA look for the APS / build windows: calm palette, no hazard stripes or header chips, readable titles, rounded buttons.
     # The caps are named <menu>.rcapX_<id>: the same 6-letter id as their button, so View.Color / Hidden / Move reach them too.
@@ -242,6 +263,7 @@ def bca_round(menu_id, els):
         if e['parent'] in gone or n.startswith(tuple(drop)): gone.add(e['name']); continue
         out.append(e)
     has_sub = any(e['name'][len(P2):].startswith('subtitle_') for e in out)
+    if menu_id == 'build_editor': out = build_editor_layout(out, P2)
     if menu_id == 'aps_mine':   # tighter: 4 px between the six tiles and between the pay buttons, tiles a shade lighter than the window
         tiles = sorted([e for e in out if e['name'][len(P2):].startswith('tile_') and e['parent'] == P2 + 'frame'], key=lambda e: (-xy(rt(e)['offsetmin'])[1], xy(rt(e)['offsetmin'])[0]))
         h = (352 - 66.67 - 8) / 3

@@ -340,7 +340,7 @@
                 AaBtn(o, AaL + ".md", AaFrame, 922, 450, 973.33f, 476, "bcp.c aps select done", AaBg, "DONE", 9, PmGood);
                 AaBtn(o, AaL + ".mw", AaFrame, 890, 482, 973.33f, 508, "bcp.c aps doors", AaBg, "DOOR RULES", 9, PmText);
                 AaBtn(o, AaL + ".mn", AaFrame, 746.67f, 514, 826, 540, "bcp.c aps select near 30", AaBg, "NEAR 30 M", 9, PmText);
-                AaBtn(o, AaL + ".ml", AaFrame, 830, 514, 900, 540, "bcp.c aps admin fixlocks", AaBg, "FIX LOCKS", 9, PmText);
+                AaBtn(o, AaL + ".ml", AaFrame, 830, 514, 900, 540, "bcp.c aps admin fixlocks", AaBg, s.Sel.Count > 1 ? "LOCK x" + s.Sel.Count : "FIX LOCK", 9, PmText);
                 AaBtn(o, AaL + ".mt", AaFrame, 904, 514, 973.33f, 540, "bcp.c aps admin goto", AaBg, "TP DOOR", 9, PmText);
                 return;
             }
@@ -602,7 +602,13 @@
                 }
                 case "sort": { var k = Arg(a, 1, "id"); if (s.Sort == k) s.Desc = !s.Desc; else { s.Sort = k; s.Desc = k == "paid" ? false : k == "rent"; } return true; }
                 case "side": s.Side = Arg(a, 1, "edit"); return true;
-                case "fixlocks": { int k = 0; foreach (var d in apsData.Doors.Values) { DoorApply(d); k++; } Msg(p, "Locks and rules put back on " + k + " door(s)."); return false; }
+                case "fixlocks":
+                {
+                    // with doors picked in the list (or one door open on the right): move the lock of all of them at once
+                    var pick = s.Sel.Where(id => apsData.Doors.ContainsKey(id)).ToList(); if (pick.Count == 0 && apsData.Doors.ContainsKey(s.AdminSel)) pick.Add(s.AdminSel);
+                    if (pick.Count > 0) { var u = DU(p); u.Sel = new HashSet<int>(pick); u.Focus = pick[0]; PlaceStart(p, apsData.Doors[pick[0]], true); return false; }
+                }
+                { int k = 0; foreach (var d in apsData.Doors.Values) { DoorApply(d); k++; } Msg(p, "Locks and rules put back on " + k + " door(s)."); return false; }
                 case "city": return AaCityCmd(p, s, a);
                 case "venue": return AaVenueCmd(p, s, Arg(a, 1));
                 case "inspot":
@@ -811,7 +817,7 @@
         {
             var delta = to - from; float w = SizeW(a.Size) * 3f, hgt = SizeFloors(a.Size) * 3f;
             var list = new List<BaseEntity>(); Vis.Entities(from + new Vector3(w / 2f, hgt / 2f, w / 2f), w * 0.75f + hgt, list);
-            var ids = new HashSet<ulong>(a.Shell.Values.Concat(a.Pieces.SelectMany(x => new[] { x.Net, x.Net2 })));
+            var ids = new HashSet<ulong>(a.Shell.Values.Concat(a.Pieces.SelectMany(x => new[] { x.Net, x.Net2, x.Net3, x.Net4 })));
             foreach (var n in ids) { var e = BaseNetworkable.serverEntities.Find(new NetworkableId(n)) as BaseEntity; if (e != null) list.Add(e); }
             foreach (var e in list.Distinct())
             {

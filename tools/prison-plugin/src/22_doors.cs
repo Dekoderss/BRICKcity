@@ -139,7 +139,7 @@
         }
 
         // ---------- MOVE EXIT / MOVE LOCK: the admin is taken to the door's exit, aims, presses E to save
-        class DoorPlace { public int Id; public bool Lock; public Timer T; public Vector3 Hit, Normal; public bool Has; }
+        class DoorPlace { public int Id; public bool Lock; public List<int> Also = new List<int>(); public Timer T; public Vector3 Hit, Normal; public bool Has; }
         readonly Dictionary<ulong, DoorPlace> doorPlaces = new Dictionary<ulong, DoorPlace>();
         void PlaceStart(BasePlayer p, AptDoor d, bool lockMode)
         {
@@ -147,10 +147,11 @@
             global::Door e; doorEnt.TryGetValue(d.Id, out e);
             if (lockMode && (e == null || e.IsDestroyed || !(e.GetSlot(BaseEntity.Slot.Lock) is CodeLock))) { Msg(p, "That door has no city lock (rule \"Code lock on the door\" is off)."); return; }
             var k = new DoorPlace { Id = d.Id, Lock = lockMode };
+            if (lockMode) k.Also = Targets(DU(p)).Where(x => x.Id != d.Id).Select(x => x.Id).ToList();   // the other ticked doors get the same spot on E
             doorPlaces[p.userID] = k;
             CuiHelper.DestroyUi(p, "bcp.doors"); CloseTop(p);
             Teleport(p, d.Exit);
-            Msg(p, lockMode ? "MOVE LOCK for " + d.Label + ": aim at the door, the lock follows. E = save, /doors = cancel." : "MOVE EXIT for " + d.Label + ": aim where players should come out (green ball). E = save, /doors = cancel.");
+            Msg(p, lockMode ? "MOVE LOCK for " + d.Label + (k.Also.Count > 0 ? " (+" + k.Also.Count + " ticked doors)" : "") + ": aim at the door, the lock follows. E = save, /doors = cancel." : "MOVE EXIT for " + d.Label + ": aim where players should come out (green ball). E = save, /doors = cancel.");
             k.T = timer.Every(0.1f, () => PlaceTick(p, k));
             timer.Once(180f, () => { DoorPlace cur; if (doorPlaces.TryGetValue(p.userID, out cur) && cur == k) { PlaceStop(p, true); Msg(p, "Placing timed out, nothing saved."); } });
         }
@@ -185,7 +186,8 @@
                 global::Door e; doorEnt.TryGetValue(k.Id, out e); var l = e != null ? e.GetSlot(BaseEntity.Slot.Lock) : null;
                 if (l == null || l.transform.parent == null) { PlaceStop(p, true); return true; }
                 var lp = l.transform.localPosition; d.LX = lp.x; d.LY = lp.y; d.LZ = lp.z; d.LSet = true; d.LFlip = l.transform.localRotation != Quaternion.identity;
-                Msg(p, "Lock spot saved for " + d.Label + ". COPY LOCK puts it in the same spot on the ticked doors.");
+                int n = 0; foreach (var id in k.Also) { AptDoor o2; if (!apsData.Doors.TryGetValue(id, out o2)) continue; o2.LX = d.LX; o2.LY = d.LY; o2.LZ = d.LZ; o2.LSet = true; o2.LFlip = d.LFlip; DoorApply(o2); n++; }
+                Msg(p, "Lock spot saved for " + d.Label + (n > 0 ? " and " + n + " other ticked door(s)" : "") + ".");
             }
             else { var x = k.Hit + Vector3.up * 0.1f; d.EX = x.x; d.EY = x.y; d.EZ = x.z; Msg(p, "Exit spot saved for " + d.Label + ". COPY EXIT gives the ticked doors the same spot."); }
             DoorLog(d, (k.Lock ? "Lock" : "Exit") + " moved by " + p.displayName);
@@ -400,8 +402,9 @@
             var e = LookAt(p, 8f) as global::Door; if (e == null || e.net == null) return false;
             if (gateByNet.ContainsKey(e.net.ID.Value)) { Msg(p, "That's an apartment's own gate."); return true; }
             k.Prefab = e.PrefabName;
+            if (p.serverInput.IsDown(BUTTON.SPRINT)) { CmdDoorSelect(p, new[] { "all" }); return true; }   // SHIFT + E: every map door of this kind
             if (k.Nets.Remove(e.net.ID.Value)) Msg(p, "Unselected. " + k.Nets.Count + " door(s) selected.");
-            else { k.Nets.Add(e.net.ID.Value); MarkerShow(p, e.transform.position, "goal", 60f); Msg(p, "Selected" + (doorByNet.ContainsKey(e.net.ID.Value) ? " (already a city door)" : "") + ". " + k.Nets.Count + " door(s). E on more, /aps select all = every door like it, /aps select done = add them."); }
+            else { k.Nets.Add(e.net.ID.Value); MarkerShow(p, e.transform.position, "goal", 60f); Msg(p, "Selected" + (doorByNet.ContainsKey(e.net.ID.Value) ? " (already a city door)" : "") + ". " + k.Nets.Count + " door(s). E on more, SHIFT + E = every door like it, /aps select done = add them."); }
             return true;
         }
         void CmdDoorSelect(BasePlayer p, string[] a)
@@ -412,7 +415,7 @@
                 case "":
                 case "start":
                     doorPicks[p.userID] = new DoorPick(); CloseTop(p); CuiHelper.DestroyUi(p, "bcp.doors");
-                    Msg(p, "DOOR SELECT: look at a door and press E (again = unselect). /aps select all = every map door of that kind, /aps select near 30 = within 30 m, /aps select done [apartment|public|business] = add them, /aps select cancel.");
+                    Msg(p, "DOOR SELECT: look at a door and press E (again = unselect). SHIFT + E or /aps select all = every map door of that kind, /aps select near 30 = within 30 m, /aps select done [apartment|public|business] = add them, /aps select cancel.");
                     return;
                 case "cancel": doorPicks.Remove(p.userID); Msg(p, "Door select cancelled."); return;
                 case "clear": if (k != null) k.Nets.Clear(); Msg(p, "Selection cleared."); return;
@@ -421,6 +424,7 @@
                 {
                     if (k == null) { doorPicks[p.userID] = k = new DoorPick(); }
                     var look = LookAt(p, 8f) as global::Door; if (look != null) k.Prefab = look.PrefabName;
+                    if (k.Prefab == "") { global::Door fe; int fid = AV(p).AdminSel != 0 ? AV(p).AdminSel : DU(p).Focus; if (doorEnt.TryGetValue(fid, out fe) && fe != null && !fe.IsDestroyed) k.Prefab = fe.PrefabName; }
                     if (k.Prefab == "") { Msg(p, "Look at a door first (or select one with E)."); return; }
                     float range = 0; if (Arg(a, 0) == "near" && !float.TryParse(Arg(a, 1, "30"), NumberStyles.Float, CultureInfo.InvariantCulture, out range)) range = 30;
                     int before = k.Nets.Count;

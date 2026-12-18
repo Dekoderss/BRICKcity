@@ -327,6 +327,8 @@
                 case "job.bonus": return "+" + n + "% job XP"; case "damage.melee": return "+" + n + "% melee"; case "damage.gun": return "+" + n + "% gun dmg"; case "damage.explosive": return "+" + n + "% boom";
                 case "damage.taken": return "-" + n + "% damage taken"; case "rent.discount": return "-" + n + "% rent"; case "storage.extra": return "+" + n + "% storage"; case "search.evade": return "-" + n + "% searched";
                 case "ore.sense": return "Ore sense " + n + "m";
+                case "build.tier": return "LVL " + (int)(v + 1) + " " + (v >= 3 ? "HQM" : v >= 2 ? "metal" : v >= 1 ? "stone" : "wood");
+                case "build.pieces": return "+" + n + " building pieces";
             }
             return "+" + n + " " + k.Replace('.', ' ');
         }
@@ -892,6 +894,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                     RS(h, "fortress", "Fortress", 2, 3, "", "damage.taken", "door.double.hinged.metal", "Home is safe.", 3, 3, 0, "bars:3"),
                     RS(h, "homebody", "Homebody", 2, 4, "", "heal.bonus", "bed", "Heal better at home.", 3, 10, 0, "early_riser:2"),
                     RS(h, "watchdog", "Watchdog", 2, 5, "", "raid.quiet", "electric.hbhfsensor", "Nobody sneaks in.", 3, 10, 0, "alarm:2"),
+                    RS(h, "mason", "Mason", 2, 0, "", "build.tier", "hammer", "Build and upgrade your room in stone, then metal, then HQM.", 3, 1, 5),
                     RS(h, "penthouse", "Penthouse", 4, 2, "", "rent.discount", "lock.code", "Live like the warden.", 1, 15, 0, "landlord_friend:3") },
                     RP(h, "rent_control", "Rent Control", "rent.discount", "lock.code", "Rent, forever.", 3),
                     RP(h, "hoarder", "Hoarder", "storage.extra", "box.wooden.large", "Storage, forever.", 5),
