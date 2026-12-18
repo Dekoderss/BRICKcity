@@ -4,7 +4,7 @@
         // a pianist profile: who he is, what he wears and carries, which songs he plays, where and when (window: /pianoman)
         class PianoProfile
         {
-            public string Name = "Piano Man", Shown = "Pianist";
+            public string Name = "Piano Man", Shown = "Pianist", Instrument = "piano";   // item shortname of the instrument he plays
             public bool On = true, AtRollCall = true, God = true, DropLoot = true;
             public int EveryMin;   // extra shows between roll calls; 0 = only at roll call
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> Zones = new List<string>(), Songs = new List<string>(), Kit = new List<string>();
@@ -12,7 +12,7 @@
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public Dictionary<string, string> Spots = new Dictionary<string, string>();   // zone id -> "x y z yaw"
             [JsonIgnore] public long Next;
         }
-        class PianoSong { public string Vocals = "", Notes = ""; public float Lead = 3f; public bool On = true; }   // Lead = seconds of silence at the start of the vocals mp3
+        class PianoSong { public string Vocals = "", Notes = "", Instrument = "piano"; public float Lead = 3f; public bool On = true; }   // Instrument: what the notes were written for   // Lead = seconds of silence at the start of the vocals mp3
         partial class Cfg
         {
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
@@ -57,7 +57,33 @@
 
         // a profile plays in its linked zones (none linked = every roll call muster zone), one pianist per zone at a time
         List<ZoneDef> PianoZonesOf(PianoProfile f) { return zones.Where(z => ZoneReady(z) && (f.Zones.Count > 0 ? f.Zones.Contains(z.Id) : RollRole(z) == "muster")).ToList(); }
-        List<PianoSong> PianoSongsOf(PianoProfile f) { return f.Songs.Select(n => { PianoSong s; return cfg.PianoSongs.TryGetValue(n, out s) ? s : null; }).Where(s => s != null && (s.Notes != "" || s.Vocals != "")).ToList(); }
+        // a pianist only plays the songs written for his instrument
+        List<PianoSong> PianoSongsOf(PianoProfile f) { return f.Songs.Select(n => { PianoSong s; return cfg.PianoSongs.TryGetValue(n, out s) ? s : null; }).Where(s => s != null && (s.Notes != "" || s.Vocals != "") && SameInst(s.Instrument, f.Instrument)).ToList(); }
+        static bool SameInst(string a, string b) { var x = InstDef(a); var y = InstDef(b); return x != null ? x == y : (a ?? "piano") == (b ?? "piano"); }
+
+        // every instrument item Rust has: placed ones (piano, drum kit, xylophone...) and held ones (guitar, flute, trumpet...)
+        static List<ItemDefinition> instCache;
+        static GameObject PrefabOf(GameObjectRef r) { return r != null && r.isValid ? r.Get() : null; }
+        static bool InstPlaced(ItemDefinition d) { var m = d != null ? d.GetComponent<ItemModDeployable>() : null; var go = m != null ? PrefabOf(m.entityPrefab) : null; return go != null && go.GetComponent<StaticInstrument>() != null; }
+        static bool InstHeld(ItemDefinition d) { var m = d != null ? d.GetComponent<ItemModEntity>() : null; var go = m != null ? PrefabOf(m.entityPrefab) : null; return go != null && go.GetComponent<InstrumentTool>() != null; }
+        static List<ItemDefinition> Instruments()
+        {
+            if (instCache == null || instCache.Count == 0) instCache = ItemManager.itemList.Where(d => InstPlaced(d) || InstHeld(d)).OrderBy(d => InstHeld(d)).ThenBy(d => d.shortname).ToList();
+            return instCache;
+        }
+        static ItemDefinition InstDef(string key)
+        {
+            key = string.IsNullOrEmpty(key) ? "piano" : key;
+            var d = ItemManager.FindItemDefinition(key);
+            return d != null && (InstPlaced(d) || InstHeld(d)) ? d : Instruments().FirstOrDefault(x => x.shortname.Contains(key));
+        }
+        static string InstName(string key) { var d = InstDef(key); return d != null ? (d.displayName?.english ?? d.shortname) : key; }
+        static string InstNext(string key, int dir)
+        {
+            var all = Instruments(); if (all.Count == 0) return key;
+            var i = all.FindIndex(d => d.shortname == key); if (i < 0) { var d = InstDef(key); i = d != null ? all.IndexOf(d) : 0; }
+            return all[((i + dir) % all.Count + all.Count) % all.Count].shortname;
+        }
         HashSet<string> PianoBusy() { return new HashSet<string>(pianoWhere.Values); }
         int PianoRun(PianoProfile f, HashSet<string> busy)
         {
@@ -106,11 +132,18 @@
 
         void PianoShow(BasePlayer admin, Vector3 at, float yaw, PianoSong song, PianoProfile prof, string zoneId = "")
         {
-            var path = DeployPrefab(ItemManager.itemList.FirstOrDefault(i => i.shortname.Contains("piano") && DeployPrefab(i) != null));
-            var piano = path != null ? GameManager.server.CreateEntity(path, at, Quaternion.Euler(0f, yaw, 0f)) as StaticInstrument : null;
-            if (piano == null) { if (admin != null) Msg(admin, "Rust has no deployable piano item on this server."); else PrintWarning("Piano Man: no deployable piano item."); return; }
+            // a placed instrument (piano, drum kit...) appears at the spot and he sits at it; a held one (guitar...) he takes out there
+            var inst = InstDef(prof.Instrument); bool held = InstHeld(inst);
+            if (inst == null) { if (admin != null) Msg(admin, "Rust has no instrument called " + prof.Instrument + "."); else PrintWarning("Piano Man: no instrument " + prof.Instrument); return; }
+            StaticInstrument piano = null;
+            if (!held)
+            {
+                var path = DeployPrefab(inst);
+                piano = path != null ? GameManager.server.CreateEntity(path, at, Quaternion.Euler(0f, yaw, 0f)) as StaticInstrument : null;
+                if (piano == null) { if (admin != null) Msg(admin, InstName(prof.Instrument) + " can't be placed."); else PrintWarning("Piano Man: can't place " + prof.Instrument); return; }
+            }
             var show = new List<BaseEntity>(); pianoShows.Add(show); if (zoneId != "") pianoWhere[show] = zoneId;
-            piano.enableSaving = false; piano.Spawn(); show.Add(piano);
+            if (piano != null) { piano.enableSaving = false; piano.Spawn(); show.Add(piano); }
 
             DeployableBoomBox box = null;
             var url = (song.Vocals ?? "").Trim(); var notes = (song.Notes ?? "").Trim();
@@ -118,7 +151,7 @@
             {
                 var bpath = DeployPrefab(ItemManager.FindItemDefinition("boombox"));
                 // sunk into the ground under the piano: out of sight, the sound still plays from there
-                box = bpath != null ? GameManager.server.CreateEntity(bpath, at + Vector3.down * 0.9f, piano.transform.rotation) as DeployableBoomBox : null;
+                box = bpath != null ? GameManager.server.CreateEntity(bpath, at + Vector3.down * 0.9f, Quaternion.Euler(0f, yaw, 0f)) as DeployableBoomBox : null;
                 if (box != null)
                 {
                     box.enableSaving = false; box.IsStatic = true; box.Spawn(); show.Add(box);
@@ -148,21 +181,31 @@
             body.SendNetworkUpdate();
 
             var length = notes == "" ? 60f : notes.Split(';').Where(n => n.Split(':').Length >= 4).Select(n => { var f = n.Split(':'); return Fl(f[0]) + Fl(f[1]); }).DefaultIfEmpty(0f).Max() + 1.5f;   // shortcut: a vocals-only song plays 60 s
-            PianoWalk(show, body, at, 1.3f, () =>
+            Item tool = null;
+            PianoWalk(show, body, at, held ? 0.4f : 1.3f, () =>
             {
-                if (piano == null || piano.IsDestroyed) { PianoEnd(show); return; }
-                piano.MountPlayer(body);
+                BaseEntity player = piano; InstrumentKeyController keys = piano != null ? piano.KeyController : null;
+                if (held)
+                {
+                    tool = ItemManager.Create(inst);
+                    if (tool == null || !tool.MoveToContainer(body.inventory.containerBelt)) { tool?.Remove(); PianoEnd(show); return; }
+                    body.UpdateActiveItem(tool.uid); SetYaw(body, yaw); body.SendNetworkUpdate();
+                    var te = tool.GetHeldEntity() as InstrumentTool; player = te; keys = te != null ? te.KeyController : null;
+                }
+                else if (piano == null || piano.IsDestroyed) { PianoEnd(show); return; }
+                else piano.MountPlayer(body);
                 var lead = 0f;
                 if (box != null)
                 {
                     box.BoxController.ServerTogglePlay(true);
                     lead = Mathf.Max(0f, song.Lead);   // the mp3 starts with this much silence, so a late stream start only loses silence
                 }
-                if (notes != "") timer.Once(lead, () => PianoPlay(piano, notes));
+                if (notes != "") timer.Once(lead, () => PianoPlay(player, keys, notes));
                 timer.Once(lead + length, () =>
                 {
                     if (box != null && !box.IsDestroyed) box.BoxController.ServerTogglePlay(false);
                     if (piano != null && !piano.IsDestroyed && body != null && !body.IsDestroyed) piano.DismountPlayer(body);
+                    if (tool != null) { tool.RemoveFromContainer(); tool.Remove(); tool = null; }
                     if (body == null || body.IsDestroyed) { PianoEnd(show); return; }
                     PianoWalk(show, body, start, 0.5f, () => PianoEnd(show));
                 });
@@ -186,9 +229,9 @@
         }
 
         // each note becomes the piano key with the same MIDI number (moved by octaves into the piano's range), sent like a player's key press
-        void PianoPlay(StaticInstrument piano, string notes)
+        void PianoPlay(BaseEntity piano, InstrumentKeyController kc, string notes)
         {
-            var keys = piano?.KeyController?.Bindings?.BaseBindings; if (keys == null || keys.Length == 0) return;
+            var keys = kc?.Bindings?.BaseBindings; if (piano == null || keys == null || keys.Length == 0) return;
             int lo = keys.Min(k => k.MidiNoteNumber), hi = keys.Max(k => k.MidiNoteNumber);
             foreach (var n in notes.Split(';'))
             {

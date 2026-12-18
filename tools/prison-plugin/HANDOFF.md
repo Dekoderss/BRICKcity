@@ -100,7 +100,11 @@ what was NOT tested in game.
    reaches the client.
 4. **AddUI crash** (`RPC Error in AddUI: Object reference`) after the Piano Man window. The guessed fix (no skin id
    on item icons) is unconfirmed.
-5. `tools/prison-plugin/export.json` hard-codes the old fade-in fix. A new export from MENUEshop must keep `fadeIn`
+5. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default
+   `piano`), each song has `Instrument` too, and a pianist only plays songs for his own instrument. Placed instruments
+   (ItemModDeployable with StaticInstrument) are spawned and he sits at them; held ones (InstrumentTool) go into his
+   belt and he plays standing. The held path on an NPC is untested in game.
+6. `tools/prison-plugin/export.json` hard-codes the old fade-in fix. A new export from MENUEshop must keep `fadeIn`
    only on each menu's first element, or menus open black.
 
 ## 6. How to add a new idea from the owner

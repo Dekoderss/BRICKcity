@@ -8600,7 +8600,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
         // a pianist profile: who he is, what he wears and carries, which songs he plays, where and when (window: /pianoman)
         class PianoProfile
         {
-            public string Name = "Piano Man", Shown = "Pianist";
+            public string Name = "Piano Man", Shown = "Pianist", Instrument = "piano";   // item shortname of the instrument he plays
             public bool On = true, AtRollCall = true, God = true, DropLoot = true;
             public int EveryMin;   // extra shows between roll calls; 0 = only at roll call
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> Zones = new List<string>(), Songs = new List<string>(), Kit = new List<string>();
@@ -8608,7 +8608,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public Dictionary<string, string> Spots = new Dictionary<string, string>();   // zone id -> "x y z yaw"
             [JsonIgnore] public long Next;
         }
-        class PianoSong { public string Vocals = "", Notes = ""; public float Lead = 3f; public bool On = true; }   // Lead = seconds of silence at the start of the vocals mp3
+        class PianoSong { public string Vocals = "", Notes = "", Instrument = "piano"; public float Lead = 3f; public bool On = true; }   // Instrument: what the notes were written for   // Lead = seconds of silence at the start of the vocals mp3
         partial class Cfg
         {
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
@@ -8653,7 +8653,33 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
 
         // a profile plays in its linked zones (none linked = every roll call muster zone), one pianist per zone at a time
         List<ZoneDef> PianoZonesOf(PianoProfile f) { return zones.Where(z => ZoneReady(z) && (f.Zones.Count > 0 ? f.Zones.Contains(z.Id) : RollRole(z) == "muster")).ToList(); }
-        List<PianoSong> PianoSongsOf(PianoProfile f) { return f.Songs.Select(n => { PianoSong s; return cfg.PianoSongs.TryGetValue(n, out s) ? s : null; }).Where(s => s != null && (s.Notes != "" || s.Vocals != "")).ToList(); }
+        // a pianist only plays the songs written for his instrument
+        List<PianoSong> PianoSongsOf(PianoProfile f) { return f.Songs.Select(n => { PianoSong s; return cfg.PianoSongs.TryGetValue(n, out s) ? s : null; }).Where(s => s != null && (s.Notes != "" || s.Vocals != "") && SameInst(s.Instrument, f.Instrument)).ToList(); }
+        static bool SameInst(string a, string b) { var x = InstDef(a); var y = InstDef(b); return x != null ? x == y : (a ?? "piano") == (b ?? "piano"); }
+
+        // every instrument item Rust has: placed ones (piano, drum kit, xylophone...) and held ones (guitar, flute, trumpet...)
+        static List<ItemDefinition> instCache;
+        static GameObject PrefabOf(GameObjectRef r) { return r != null && r.isValid ? r.Get() : null; }
+        static bool InstPlaced(ItemDefinition d) { var m = d != null ? d.GetComponent<ItemModDeployable>() : null; var go = m != null ? PrefabOf(m.entityPrefab) : null; return go != null && go.GetComponent<StaticInstrument>() != null; }
+        static bool InstHeld(ItemDefinition d) { var m = d != null ? d.GetComponent<ItemModEntity>() : null; var go = m != null ? PrefabOf(m.entityPrefab) : null; return go != null && go.GetComponent<InstrumentTool>() != null; }
+        static List<ItemDefinition> Instruments()
+        {
+            if (instCache == null || instCache.Count == 0) instCache = ItemManager.itemList.Where(d => InstPlaced(d) || InstHeld(d)).OrderBy(d => InstHeld(d)).ThenBy(d => d.shortname).ToList();
+            return instCache;
+        }
+        static ItemDefinition InstDef(string key)
+        {
+            key = string.IsNullOrEmpty(key) ? "piano" : key;
+            var d = ItemManager.FindItemDefinition(key);
+            return d != null && (InstPlaced(d) || InstHeld(d)) ? d : Instruments().FirstOrDefault(x => x.shortname.Contains(key));
+        }
+        static string InstName(string key) { var d = InstDef(key); return d != null ? (d.displayName?.english ?? d.shortname) : key; }
+        static string InstNext(string key, int dir)
+        {
+            var all = Instruments(); if (all.Count == 0) return key;
+            var i = all.FindIndex(d => d.shortname == key); if (i < 0) { var d = InstDef(key); i = d != null ? all.IndexOf(d) : 0; }
+            return all[((i + dir) % all.Count + all.Count) % all.Count].shortname;
+        }
         HashSet<string> PianoBusy() { return new HashSet<string>(pianoWhere.Values); }
         int PianoRun(PianoProfile f, HashSet<string> busy)
         {
@@ -8702,11 +8728,18 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
 
         void PianoShow(BasePlayer admin, Vector3 at, float yaw, PianoSong song, PianoProfile prof, string zoneId = "")
         {
-            var path = DeployPrefab(ItemManager.itemList.FirstOrDefault(i => i.shortname.Contains("piano") && DeployPrefab(i) != null));
-            var piano = path != null ? GameManager.server.CreateEntity(path, at, Quaternion.Euler(0f, yaw, 0f)) as StaticInstrument : null;
-            if (piano == null) { if (admin != null) Msg(admin, "Rust has no deployable piano item on this server."); else PrintWarning("Piano Man: no deployable piano item."); return; }
+            // a placed instrument (piano, drum kit...) appears at the spot and he sits at it; a held one (guitar...) he takes out there
+            var inst = InstDef(prof.Instrument); bool held = InstHeld(inst);
+            if (inst == null) { if (admin != null) Msg(admin, "Rust has no instrument called " + prof.Instrument + "."); else PrintWarning("Piano Man: no instrument " + prof.Instrument); return; }
+            StaticInstrument piano = null;
+            if (!held)
+            {
+                var path = DeployPrefab(inst);
+                piano = path != null ? GameManager.server.CreateEntity(path, at, Quaternion.Euler(0f, yaw, 0f)) as StaticInstrument : null;
+                if (piano == null) { if (admin != null) Msg(admin, InstName(prof.Instrument) + " can't be placed."); else PrintWarning("Piano Man: can't place " + prof.Instrument); return; }
+            }
             var show = new List<BaseEntity>(); pianoShows.Add(show); if (zoneId != "") pianoWhere[show] = zoneId;
-            piano.enableSaving = false; piano.Spawn(); show.Add(piano);
+            if (piano != null) { piano.enableSaving = false; piano.Spawn(); show.Add(piano); }
 
             DeployableBoomBox box = null;
             var url = (song.Vocals ?? "").Trim(); var notes = (song.Notes ?? "").Trim();
@@ -8714,7 +8747,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             {
                 var bpath = DeployPrefab(ItemManager.FindItemDefinition("boombox"));
                 // sunk into the ground under the piano: out of sight, the sound still plays from there
-                box = bpath != null ? GameManager.server.CreateEntity(bpath, at + Vector3.down * 0.9f, piano.transform.rotation) as DeployableBoomBox : null;
+                box = bpath != null ? GameManager.server.CreateEntity(bpath, at + Vector3.down * 0.9f, Quaternion.Euler(0f, yaw, 0f)) as DeployableBoomBox : null;
                 if (box != null)
                 {
                     box.enableSaving = false; box.IsStatic = true; box.Spawn(); show.Add(box);
@@ -8744,21 +8777,31 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             body.SendNetworkUpdate();
 
             var length = notes == "" ? 60f : notes.Split(';').Where(n => n.Split(':').Length >= 4).Select(n => { var f = n.Split(':'); return Fl(f[0]) + Fl(f[1]); }).DefaultIfEmpty(0f).Max() + 1.5f;   // shortcut: a vocals-only song plays 60 s
-            PianoWalk(show, body, at, 1.3f, () =>
+            Item tool = null;
+            PianoWalk(show, body, at, held ? 0.4f : 1.3f, () =>
             {
-                if (piano == null || piano.IsDestroyed) { PianoEnd(show); return; }
-                piano.MountPlayer(body);
+                BaseEntity player = piano; InstrumentKeyController keys = piano != null ? piano.KeyController : null;
+                if (held)
+                {
+                    tool = ItemManager.Create(inst);
+                    if (tool == null || !tool.MoveToContainer(body.inventory.containerBelt)) { tool?.Remove(); PianoEnd(show); return; }
+                    body.UpdateActiveItem(tool.uid); SetYaw(body, yaw); body.SendNetworkUpdate();
+                    var te = tool.GetHeldEntity() as InstrumentTool; player = te; keys = te != null ? te.KeyController : null;
+                }
+                else if (piano == null || piano.IsDestroyed) { PianoEnd(show); return; }
+                else piano.MountPlayer(body);
                 var lead = 0f;
                 if (box != null)
                 {
                     box.BoxController.ServerTogglePlay(true);
                     lead = Mathf.Max(0f, song.Lead);   // the mp3 starts with this much silence, so a late stream start only loses silence
                 }
-                if (notes != "") timer.Once(lead, () => PianoPlay(piano, notes));
+                if (notes != "") timer.Once(lead, () => PianoPlay(player, keys, notes));
                 timer.Once(lead + length, () =>
                 {
                     if (box != null && !box.IsDestroyed) box.BoxController.ServerTogglePlay(false);
                     if (piano != null && !piano.IsDestroyed && body != null && !body.IsDestroyed) piano.DismountPlayer(body);
+                    if (tool != null) { tool.RemoveFromContainer(); tool.Remove(); tool = null; }
                     if (body == null || body.IsDestroyed) { PianoEnd(show); return; }
                     PianoWalk(show, body, start, 0.5f, () => PianoEnd(show));
                 });
@@ -8782,9 +8825,9 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
         }
 
         // each note becomes the piano key with the same MIDI number (moved by octaves into the piano's range), sent like a player's key press
-        void PianoPlay(StaticInstrument piano, string notes)
+        void PianoPlay(BaseEntity piano, InstrumentKeyController kc, string notes)
         {
-            var keys = piano?.KeyController?.Bindings?.BaseBindings; if (keys == null || keys.Length == 0) return;
+            var keys = kc?.Bindings?.BaseBindings; if (piano == null || keys == null || keys.Length == 0) return;
             int lo = keys.Min(k => k.MidiNoteNumber), hi = keys.Max(k => k.MidiNoteNumber);
             foreach (var n in notes.Split(';'))
             {
@@ -8895,6 +8938,8 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                         case "master": cfg.PianoAtRollCall = !cfg.PianoAtRollCall; break;
                     }
                     SaveConfig(); break;
+                case "inst": f.Instrument = InstNext(f.Instrument, Arg(a, 1) == "-1" ? -1 : 1); SaveConfig(); break;
+                case "sinst": { var s = PmSong(a); if (s != null) { s.Instrument = InstNext(s.Instrument, 1); SaveConfig(); } break; }
                 case "every": { int d; if (int.TryParse(Arg(a, 1), out d)) { f.EveryMin = Mathf.Clamp(f.EveryMin + d, 0, 600); f.Next = 0; SaveConfig(); } break; }
                 case "zone": { var id = Arg(a, 1); if (!f.Zones.Remove(id) && zones.Any(z => z.Id == id)) f.Zones.Add(id); SaveConfig(); break; }
                 case "spot":
@@ -8912,7 +8957,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                 case "playzones": { var n = PianoRun(f, PianoBusy()); Msg(p, n > 0 ? f.Name + " walks up in " + n + " zone" + (n == 1 ? "" : "s") + " now." : f.Name + " has no free zone or no song to play."); break; }
                 case "rollnow": PianoRollCall(true); Msg(p, "Every pianist that is on walks up in his zones now."); break;
                 case "stop": PianoStop(); Msg(p, "Every Piano Man show stopped."); break;
-                case "add": { var n = Rest(a, 1).Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) { cfg.PianoSongs[n] = new PianoSong(); f.Songs.Add(n); SaveConfig(); } break; }
+                case "add": { var n = Rest(a, 1).Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) { cfg.PianoSongs[n] = new PianoSong { Instrument = f.Instrument ?? "piano" }; f.Songs.Add(n); SaveConfig(); } break; }
                 case "del":
                     if (sure == "del " + Arg(a, 1)) { cfg.PianoSongs.Remove(Arg(a, 1)); foreach (var x in cfg.PianoProfiles) x.Songs.Remove(Arg(a, 1)); SaveConfig(); }
                     else pmSure[p.userID] = "del " + Arg(a, 1);
@@ -8996,23 +9041,29 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             PmCardBg(o, "bcp.pm.c1", 16, 112, 306, 646, "PIANIST");
             PmField(o, "bcp.pm.c1.pn", "bcp.pm.c1", 42, "Profile name (only admins see it)", f.Name, "bcp.c pianoman pname", 24);
             PmField(o, "bcp.pm.c1.sn", "bcp.pm.c1", 86, "Name over his head", f.Shown, "bcp.c pianoman shown", 32);
-            PmToggle(o, "bcp.pm.c1", 0, 132, "This pianist is on", "Off = he never shows up by himself.", f.On, "on");
-            PmToggle(o, "bcp.pm.c1", 1, 178, "Plays at roll call", "In his zones, when roll call starts.", f.AtRollCall, "roll");
-            PmToggle(o, "bcp.pm.c1", 2, 224, "Can't be hurt", "Prisoners can't shoot or punch him.", f.God, "god");
-            PmToggle(o, "bcp.pm.c1", 3, 270, "Drops his loot", "If he is killed his kit drops.", f.DropLoot, "drop");
-            o.Add(E("bcp.pm.c1.ev", "bcp.pm.c1", Img("0 0 0 0.2") + "," + Rt(14, 318, 276, 358)));
+            // the instrument he plays (songs marked for another instrument are skipped)
+            o.Add(E("bcp.pm.c1.in", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 128, 276, 168)));
+            o.Add(E("bcp.pm.c1.in.l", "bcp.pm.c1.in", Tx("INSTRUMENT", 9, PmDim, "MiddleLeft") + "," + Rt(10, 3, 150, 17)));
+            o.Add(E("bcp.pm.c1.in.v", "bcp.pm.c1.in", Tx(InstName(f.Instrument).ToUpperInvariant() + (InstHeld(InstDef(f.Instrument)) ? "  (held)" : ""), 13, PmAcc, "MiddleLeft") + "," + Rt(10, 17, 200, 37)));
+            Button(o, "bcp.pm.c1.in.m", "bcp.pm.c1.in", 204, 9, 230, 33, "bcp.c pianoman inst -1", PmBtn, "<", 13, PmText);
+            Button(o, "bcp.pm.c1.in.p", "bcp.pm.c1.in", 232, 9, 258, 33, "bcp.c pianoman inst 1", PmBtn, ">", 13, PmText);
+            PmToggle(o, "bcp.pm.c1", 0, 172, "This pianist is on", "Off = he never shows up by himself.", f.On, "on");
+            PmToggle(o, "bcp.pm.c1", 1, 216, "Plays at roll call", "In his zones, when roll call starts.", f.AtRollCall, "roll");
+            PmToggle(o, "bcp.pm.c1", 2, 260, "Can't be hurt", "Prisoners can't shoot or punch him.", f.God, "god");
+            PmToggle(o, "bcp.pm.c1", 3, 304, "Drops his loot", "If he is killed his kit drops.", f.DropLoot, "drop");
+            o.Add(E("bcp.pm.c1.ev", "bcp.pm.c1", Img("0 0 0 0.2") + "," + Rt(14, 352, 276, 392)));
             o.Add(E("bcp.pm.c1.ev.l", "bcp.pm.c1.ev", Tx("Also plays every", 12, PmText) + "," + Rt(10, 4, 140, 22)));
             o.Add(E("bcp.pm.c1.ev.h", "bcp.pm.c1.ev", Tx("between roll calls (0 = off)", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 22, 140, 38)));
             Button(o, "bcp.pm.c1.ev.m", "bcp.pm.c1.ev", 142, 9, 166, 33, "bcp.c pianoman every " + (f.EveryMin > 60 ? -30 : -5), PmBtn, "-", 14, PmText);
             o.Add(E("bcp.pm.c1.ev.v", "bcp.pm.c1.ev", Tx(f.EveryMin == 0 ? "OFF" : f.EveryMin + " min", 12, f.EveryMin == 0 ? PmDim : PmText, "MiddleCenter") + "," + Rt(166, 9, 230, 33)));
             Button(o, "bcp.pm.c1.ev.p", "bcp.pm.c1.ev", 230, 9, 254, 33, "bcp.c pianoman every " + (f.EveryMin >= 60 ? 30 : 5), PmBtn, "+", 14, PmText);
             var info = "<color=#9e9888>Plays in</color>  " + PianoZonesText(f) + "\n<color=#9e9888>Plays at</color>  " + PianoTimesText(f) + "\n<color=#9e9888>Songs</color>  " + PianoSongsOf(f).Count + " (a random one each time)";
-            o.Add(E("bcp.pm.c1.ib", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 362, 276, 420)));
+            o.Add(E("bcp.pm.c1.ib", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 396, 276, 440)));
             o.Add(E("bcp.pm.c1.it", "bcp.pm.c1.ib", Tx(info, 10, PmText, "UpperLeft", "robotocondensed-regular.ttf") + ",{\"type\":\"RectTransform\",\"anchormin\":\"0 0\",\"anchormax\":\"1 1\",\"offsetmin\":\"8 4\",\"offsetmax\":\"-6 -6\"}"));
-            Button(o, "bcp.pm.play", "bcp.pm.c1", 14, 426, 276, 454, "bcp.c pianoman play", PmAcc, "PLAY HERE NOW (where you look)", 11, "0.08 0.05 0.03 1");
-            Button(o, "bcp.pm.pz", "bcp.pm.c1", 14, 458, 276, 486, "bcp.c pianoman playzones", PmBtn, "PLAY IN HIS ZONES NOW", 11, PmText);
-            Button(o, "bcp.pm.dup", "bcp.pm.c1", 14, 490, 143, 518, "bcp.c pianoman pdup", PmBtn, "DUPLICATE", 10, PmText);
-            Button(o, "bcp.pm.del", "bcp.pm.c1", 147, 490, 276, 518, "bcp.c pianoman pdel", sure == "pdel" ? PmRed : PmBtn, sure == "pdel" ? "SURE? CLICK AGAIN" : "DELETE PIANIST", 10, PmText);
+            Button(o, "bcp.pm.play", "bcp.pm.c1", 14, 444, 276, 470, "bcp.c pianoman play", PmAcc, "PLAY HERE NOW (where you look)", 11, "0.08 0.05 0.03 1");
+            Button(o, "bcp.pm.pz", "bcp.pm.c1", 14, 474, 276, 500, "bcp.c pianoman playzones", PmBtn, "PLAY IN HIS ZONES NOW", 11, PmText);
+            Button(o, "bcp.pm.dup", "bcp.pm.c1", 14, 504, 143, 530, "bcp.c pianoman pdup", PmBtn, "DUPLICATE", 10, PmText);
+            Button(o, "bcp.pm.del", "bcp.pm.c1", 147, 504, 276, 530, "bcp.c pianoman pdel", sure == "pdel" ? PmRed : PmBtn, sure == "pdel" ? "SURE? CLICK AGAIN" : "DELETE PIANIST", 10, PmText);
 
             // ZONES: link this profile to zones, optional fixed spot per zone
             PmCardBg(o, "bcp.pm.c2", 318, 112, 598, 646, "ZONES");
@@ -9049,7 +9100,9 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                 o.Add(E(n, "bcp.pm.sl", Img(i % 2 == 0 ? PmCard : PmCard2) + "," + Rt(2, y, 242, y + rowH - 6)));
                 o.Add(E(n + ".bar", n, Img(mine ? PmGood : "1 1 1 0.1") + "," + Rt(0, 0, 3, rowH - 6)));
                 o.Add(E(n + ".n", n, Tx(name, 13, PmText) + "," + Rt(10, 4, 140, 22)));
-                o.Add(E(n + ".i", n, Tx((s.Vocals != "" ? "vocals" : "piano only") + "  -  " + notes + " notes", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 21, 150, 36)));
+                var fits = SameInst(s.Instrument, f.Instrument);
+                o.Add(E(n + ".i", n, Tx((s.Vocals != "" ? "vocals" : "no vocals") + "  -  " + notes + " notes", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 21, 96, 36)));
+                Button(o, n + ".in", n, 98, 22, 236, 36, "bcp.c pianoman sinst " + name, fits ? "0 0 0 0.3" : "0.45 0.2 0.15 0.6", "FOR " + InstName(s.Instrument).ToUpperInvariant() + (fits ? "" : " (he skips it)"), 8, PmText);
                 Button(o, n + ".on", n, 142, 6, 192, 26, "bcp.c pianoman song " + name, mine ? PmGood : PmBtn, mine ? "PLAYS" : "SKIP", 9, mine ? "0.06 0.08 0.03 1" : PmDim);
                 Button(o, n + ".del", n, 196, 6, 236, 26, "bcp.c pianoman del " + name, sure == "del " + name ? PmRed : PmBtn, sure == "del " + name ? "SURE?" : "DEL", 9, PmText);
                 o.Add(E(n + ".lb", n, Img(PmBox) + "," + Rt(10, 40, 232, 60)));

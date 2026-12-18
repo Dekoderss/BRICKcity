@@ -73,6 +73,8 @@
                         case "master": cfg.PianoAtRollCall = !cfg.PianoAtRollCall; break;
                     }
                     SaveConfig(); break;
+                case "inst": f.Instrument = InstNext(f.Instrument, Arg(a, 1) == "-1" ? -1 : 1); SaveConfig(); break;
+                case "sinst": { var s = PmSong(a); if (s != null) { s.Instrument = InstNext(s.Instrument, 1); SaveConfig(); } break; }
                 case "every": { int d; if (int.TryParse(Arg(a, 1), out d)) { f.EveryMin = Mathf.Clamp(f.EveryMin + d, 0, 600); f.Next = 0; SaveConfig(); } break; }
                 case "zone": { var id = Arg(a, 1); if (!f.Zones.Remove(id) && zones.Any(z => z.Id == id)) f.Zones.Add(id); SaveConfig(); break; }
                 case "spot":
@@ -90,7 +92,7 @@
                 case "playzones": { var n = PianoRun(f, PianoBusy()); Msg(p, n > 0 ? f.Name + " walks up in " + n + " zone" + (n == 1 ? "" : "s") + " now." : f.Name + " has no free zone or no song to play."); break; }
                 case "rollnow": PianoRollCall(true); Msg(p, "Every pianist that is on walks up in his zones now."); break;
                 case "stop": PianoStop(); Msg(p, "Every Piano Man show stopped."); break;
-                case "add": { var n = Rest(a, 1).Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) { cfg.PianoSongs[n] = new PianoSong(); f.Songs.Add(n); SaveConfig(); } break; }
+                case "add": { var n = Rest(a, 1).Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) { cfg.PianoSongs[n] = new PianoSong { Instrument = f.Instrument ?? "piano" }; f.Songs.Add(n); SaveConfig(); } break; }
                 case "del":
                     if (sure == "del " + Arg(a, 1)) { cfg.PianoSongs.Remove(Arg(a, 1)); foreach (var x in cfg.PianoProfiles) x.Songs.Remove(Arg(a, 1)); SaveConfig(); }
                     else pmSure[p.userID] = "del " + Arg(a, 1);
@@ -174,23 +176,29 @@
             PmCardBg(o, "bcp.pm.c1", 16, 112, 306, 646, "PIANIST");
             PmField(o, "bcp.pm.c1.pn", "bcp.pm.c1", 42, "Profile name (only admins see it)", f.Name, "bcp.c pianoman pname", 24);
             PmField(o, "bcp.pm.c1.sn", "bcp.pm.c1", 86, "Name over his head", f.Shown, "bcp.c pianoman shown", 32);
-            PmToggle(o, "bcp.pm.c1", 0, 132, "This pianist is on", "Off = he never shows up by himself.", f.On, "on");
-            PmToggle(o, "bcp.pm.c1", 1, 178, "Plays at roll call", "In his zones, when roll call starts.", f.AtRollCall, "roll");
-            PmToggle(o, "bcp.pm.c1", 2, 224, "Can't be hurt", "Prisoners can't shoot or punch him.", f.God, "god");
-            PmToggle(o, "bcp.pm.c1", 3, 270, "Drops his loot", "If he is killed his kit drops.", f.DropLoot, "drop");
-            o.Add(E("bcp.pm.c1.ev", "bcp.pm.c1", Img("0 0 0 0.2") + "," + Rt(14, 318, 276, 358)));
+            // the instrument he plays (songs marked for another instrument are skipped)
+            o.Add(E("bcp.pm.c1.in", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 128, 276, 168)));
+            o.Add(E("bcp.pm.c1.in.l", "bcp.pm.c1.in", Tx("INSTRUMENT", 9, PmDim, "MiddleLeft") + "," + Rt(10, 3, 150, 17)));
+            o.Add(E("bcp.pm.c1.in.v", "bcp.pm.c1.in", Tx(InstName(f.Instrument).ToUpperInvariant() + (InstHeld(InstDef(f.Instrument)) ? "  (held)" : ""), 13, PmAcc, "MiddleLeft") + "," + Rt(10, 17, 200, 37)));
+            Button(o, "bcp.pm.c1.in.m", "bcp.pm.c1.in", 204, 9, 230, 33, "bcp.c pianoman inst -1", PmBtn, "<", 13, PmText);
+            Button(o, "bcp.pm.c1.in.p", "bcp.pm.c1.in", 232, 9, 258, 33, "bcp.c pianoman inst 1", PmBtn, ">", 13, PmText);
+            PmToggle(o, "bcp.pm.c1", 0, 172, "This pianist is on", "Off = he never shows up by himself.", f.On, "on");
+            PmToggle(o, "bcp.pm.c1", 1, 216, "Plays at roll call", "In his zones, when roll call starts.", f.AtRollCall, "roll");
+            PmToggle(o, "bcp.pm.c1", 2, 260, "Can't be hurt", "Prisoners can't shoot or punch him.", f.God, "god");
+            PmToggle(o, "bcp.pm.c1", 3, 304, "Drops his loot", "If he is killed his kit drops.", f.DropLoot, "drop");
+            o.Add(E("bcp.pm.c1.ev", "bcp.pm.c1", Img("0 0 0 0.2") + "," + Rt(14, 352, 276, 392)));
             o.Add(E("bcp.pm.c1.ev.l", "bcp.pm.c1.ev", Tx("Also plays every", 12, PmText) + "," + Rt(10, 4, 140, 22)));
             o.Add(E("bcp.pm.c1.ev.h", "bcp.pm.c1.ev", Tx("between roll calls (0 = off)", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 22, 140, 38)));
             Button(o, "bcp.pm.c1.ev.m", "bcp.pm.c1.ev", 142, 9, 166, 33, "bcp.c pianoman every " + (f.EveryMin > 60 ? -30 : -5), PmBtn, "-", 14, PmText);
             o.Add(E("bcp.pm.c1.ev.v", "bcp.pm.c1.ev", Tx(f.EveryMin == 0 ? "OFF" : f.EveryMin + " min", 12, f.EveryMin == 0 ? PmDim : PmText, "MiddleCenter") + "," + Rt(166, 9, 230, 33)));
             Button(o, "bcp.pm.c1.ev.p", "bcp.pm.c1.ev", 230, 9, 254, 33, "bcp.c pianoman every " + (f.EveryMin >= 60 ? 30 : 5), PmBtn, "+", 14, PmText);
             var info = "<color=#9e9888>Plays in</color>  " + PianoZonesText(f) + "\n<color=#9e9888>Plays at</color>  " + PianoTimesText(f) + "\n<color=#9e9888>Songs</color>  " + PianoSongsOf(f).Count + " (a random one each time)";
-            o.Add(E("bcp.pm.c1.ib", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 362, 276, 420)));
+            o.Add(E("bcp.pm.c1.ib", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 396, 276, 440)));
             o.Add(E("bcp.pm.c1.it", "bcp.pm.c1.ib", Tx(info, 10, PmText, "UpperLeft", "robotocondensed-regular.ttf") + ",{\"type\":\"RectTransform\",\"anchormin\":\"0 0\",\"anchormax\":\"1 1\",\"offsetmin\":\"8 4\",\"offsetmax\":\"-6 -6\"}"));
-            Button(o, "bcp.pm.play", "bcp.pm.c1", 14, 426, 276, 454, "bcp.c pianoman play", PmAcc, "PLAY HERE NOW (where you look)", 11, "0.08 0.05 0.03 1");
-            Button(o, "bcp.pm.pz", "bcp.pm.c1", 14, 458, 276, 486, "bcp.c pianoman playzones", PmBtn, "PLAY IN HIS ZONES NOW", 11, PmText);
-            Button(o, "bcp.pm.dup", "bcp.pm.c1", 14, 490, 143, 518, "bcp.c pianoman pdup", PmBtn, "DUPLICATE", 10, PmText);
-            Button(o, "bcp.pm.del", "bcp.pm.c1", 147, 490, 276, 518, "bcp.c pianoman pdel", sure == "pdel" ? PmRed : PmBtn, sure == "pdel" ? "SURE? CLICK AGAIN" : "DELETE PIANIST", 10, PmText);
+            Button(o, "bcp.pm.play", "bcp.pm.c1", 14, 444, 276, 470, "bcp.c pianoman play", PmAcc, "PLAY HERE NOW (where you look)", 11, "0.08 0.05 0.03 1");
+            Button(o, "bcp.pm.pz", "bcp.pm.c1", 14, 474, 276, 500, "bcp.c pianoman playzones", PmBtn, "PLAY IN HIS ZONES NOW", 11, PmText);
+            Button(o, "bcp.pm.dup", "bcp.pm.c1", 14, 504, 143, 530, "bcp.c pianoman pdup", PmBtn, "DUPLICATE", 10, PmText);
+            Button(o, "bcp.pm.del", "bcp.pm.c1", 147, 504, 276, 530, "bcp.c pianoman pdel", sure == "pdel" ? PmRed : PmBtn, sure == "pdel" ? "SURE? CLICK AGAIN" : "DELETE PIANIST", 10, PmText);
 
             // ZONES: link this profile to zones, optional fixed spot per zone
             PmCardBg(o, "bcp.pm.c2", 318, 112, 598, 646, "ZONES");
@@ -227,7 +235,9 @@
                 o.Add(E(n, "bcp.pm.sl", Img(i % 2 == 0 ? PmCard : PmCard2) + "," + Rt(2, y, 242, y + rowH - 6)));
                 o.Add(E(n + ".bar", n, Img(mine ? PmGood : "1 1 1 0.1") + "," + Rt(0, 0, 3, rowH - 6)));
                 o.Add(E(n + ".n", n, Tx(name, 13, PmText) + "," + Rt(10, 4, 140, 22)));
-                o.Add(E(n + ".i", n, Tx((s.Vocals != "" ? "vocals" : "piano only") + "  -  " + notes + " notes", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 21, 150, 36)));
+                var fits = SameInst(s.Instrument, f.Instrument);
+                o.Add(E(n + ".i", n, Tx((s.Vocals != "" ? "vocals" : "no vocals") + "  -  " + notes + " notes", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 21, 96, 36)));
+                Button(o, n + ".in", n, 98, 22, 236, 36, "bcp.c pianoman sinst " + name, fits ? "0 0 0 0.3" : "0.45 0.2 0.15 0.6", "FOR " + InstName(s.Instrument).ToUpperInvariant() + (fits ? "" : " (he skips it)"), 8, PmText);
                 Button(o, n + ".on", n, 142, 6, 192, 26, "bcp.c pianoman song " + name, mine ? PmGood : PmBtn, mine ? "PLAYS" : "SKIP", 9, mine ? "0.06 0.08 0.03 1" : PmDim);
                 Button(o, n + ".del", n, 196, 6, 236, 26, "bcp.c pianoman del " + name, sure == "del " + name ? PmRed : PmBtn, sure == "del " + name ? "SURE?" : "DEL", 9, PmText);
                 o.Add(E(n + ".lb", n, Img(PmBox) + "," + Rt(10, 40, 232, 60)));
