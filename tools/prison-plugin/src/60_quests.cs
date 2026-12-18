@@ -860,15 +860,15 @@
             v.Text("6b3yza", "TRACKED QUEST" + (t.HasValue ? "   " + (int)(Dist(p.transform.position, t.Value) / 10) * 10 + " m " + Compass(p.transform.position, t.Value) : "") + (q.Deadline > 0 ? "   " + Math.Max(0, (q.Deadline - Now()) / 60) + " min" : ""));
             v.Text("xgm1mk", def.Title); Pips(v, new[] { "7ylpob", "kbk48s", "fv0tg6" }, def.Difficulty);
             var rows = new[] { new[] { "t0z1sl", "bcjr7m" }, new[] { "o4j7ol", "1gy05a" }, new[] { "b3e4ul", "6oermz" } };
+            var icons = new[] { "i5o4ws", "edbdrq", "hzs190" };
             var objs = q.Step == Ready ? new List<int>() : StepObjs(q, def).ToList();
             for (int i = 0; i < rows.Length; i++)
             {
                 if (q.Step == Ready && i == 0) { v.Text(rows[0][0], "Return to " + NpcName(TurnInNpc(q, def))).Text(rows[0][1], "").TextColor(rows[0][0], CYellow); continue; }
-                if (i >= objs.Count) { v.Hidden(rows[i][0]).Hidden(rows[i][1]); continue; }
+                if (i >= objs.Count) { v.Hidden(rows[i][0]).Hidden(rows[i][1]).Hidden(icons[i]); continue; }
                 var k = objs[i]; var need = Need(q, def, k); var have = Math.Min(Prog(q, k), need);
                 v.Text(rows[i][0], ObjText(p, q, def, k)).Text(rows[i][1], have + "/" + need).TextColor(rows[i][1], have >= need ? CGreen : CWhite);
             }
-            v.Hidden("edbdrq");
             var li = LevelInfo(p.userID);
             v.Text("xu0epm", "LV " + li.Level).Text("dn1qk1", D(p).Rep.ToString("N0", CultureInfo.InvariantCulture)).Bar("vx8gjr", li.Max ? 1 : (double)li.Into / Math.Max(1, li.Need));
         }

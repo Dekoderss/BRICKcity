@@ -581,16 +581,17 @@
             if (d == null) { v.Text("m0wmba", "NO APARTMENTS YET").Text("smd2rn", "An admin has to mark doors first").Hidden("7m88fg"); return; }
             var size = DefaultSize(d.Type); var tmp = new Apt { Door = d.Id, Size = size, Owner = p.userID }; int rent = RentFor(tmp, p);
             long total = (long)rent * s.Days + rent; bool can = D(p).Cash >= total && d.Apt == 0;
-            v.Text("m0wmba", "RENT " + Up(d.Label)).Text("smd2rn", d.Block + "  -  door #" + d.Id).Text("pgpxcc", Status(d));
-            v.Text("xshnqb", TypeName(d.Type) + ", " + SizeFloors(size) + " floor" + (SizeFloors(size) > 1 ? "s" : "")).Text("geauoc", SizeW(size) + "x" + SizeW(size) + " squares  -  free build inside");
+            v.Text("m0wmba", "RENT " + Up(d.Label)).Hidden("smd2rn").Hidden("rekblu").Hidden("n4m2d3").Hidden("l9bv74");
+            foreach (var id in new[] { "xshnqb", "geauoc", "ltkxqc", "aykbh0" }) v.Move(id, -58);   // no picture: text moves left
+            v.Text("xshnqb", TypeName(d.Type) + ", " + SizeFloors(size) + " floor" + (SizeFloors(size) > 1 ? "s" : "")).Text("geauoc", SizeW(size) + "x" + SizeW(size) + " squares");
             v.Text("ltkxqc", Money(rent));
             var tabs = new[] { "4ymosy", "ph0g4i", "3sls6t" }; var days = new[] { 1, 3, 7 };
             for (int i = 0; i < 3; i++) v.Command(tabs[i], "bcp.c aps rentdays " + d.Id + " " + days[i]).Color(tabs[i], Tab(s.Days == days[i])).TextColor(tabs[i], s.Days == days[i] ? CTextDark : "0.627 0.62 0.588 1");
             v.Text("ypoy6j", "RENT  " + s.Days + " X " + Money(rent)).Text("2r65yl", Money((long)rent * s.Days)).Text("7kt3tu", Money(rent)).Text("3y6gum", Money(total));
-            v.Text("s1omvr", "1. Rent is paid per day, up to " + cfg.MaxDaysAhead + " days ahead.\n2. Run out and you have " + cfg.GraceHours + " h to pay before eviction.\n3. Evicted? Your things wait in a locker for " + cfg.LockerDays + " days.\n4. The deposit comes back when you give the keys back on time.");
+            v.Text("s1omvr", "1. Rent is paid per day, up to " + cfg.MaxDaysAhead + " days ahead.   2. Run out and you have " + cfg.GraceHours + " h to pay before eviction.   3. Evicted? Your things wait in a locker for " + cfg.LockerDays + " days.   4. The deposit comes back when you give the keys back on time.");
             v.Command("7m88fg", "bcp.c aps rent " + d.Id);
             if (!can) v.Text("7m88fg", d.Apt != 0 ? "            TAKEN" : "            NOT ENOUGH CASH").Color("7m88fg", "0.35 0.2 0.2 1");
-            v.Text("kswuab", "Your money: " + Money(D(p).Cash)).TextColor("kswuab", can ? CWhite : CRed);
+            v.Text("kswuab", "YOUR MONEY   <color=#d9b461>" + Money(D(p).Cash) + "</color>").TextColor("kswuab", can ? CWhite : CRed);
         }
 
         List<AptDoor> BrowseList(BasePlayer p)

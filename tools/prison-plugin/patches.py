@@ -94,6 +94,61 @@ def hub_admin(els):
     out.extend(clone)
     return out, ids
 
+# HUD menus: the /bca palette (warm dark panels, burnt orange, brass, olive, muted red), black drop shadows instead of
+# white glow outlines, a thin top highlight for depth, Rust's own condensed font for numbers, calmer hazard tape.
+HUDS = {'aps_prompt', 'aps_evict_warning', 'build_hud', 'hud_main', 'npc_guard_stop', 'npc_wanted', 'npc_tracker', 'prof_levelup',
+        'prop_prompt', 'prop_progress', 'quest_hud', 'zone_banner', 'crime_alert', 'zone_airlock'}
+PANEL, CARD, GOLD = '0.094 0.09 0.082', '0.149 0.141 0.129', '0.851 0.706 0.38'
+HUD_MAP = {'1 0.478 0.102': ACCENT, '0.961 0.773 0.094': GOLD, '0.839 0.251 0.204': '0.749 0.278 0.212', '0.91 0.345 0.298': '0.8 0.345 0.27',
+           '0.345 0.667 0.314': GOOD, '0.471 0.549 0.608': '0.5 0.565 0.592', '0.925 0.914 0.886': TEXT[:-2], '0.627 0.62 0.588': DIM[:-2],
+           '0.431 0.424 0.4': '0.45 0.427 0.39', '0.431 0.416 0.384': '0.33 0.31 0.282', '0.91 0.894 0.855': '0.86 0.835 0.78',
+           '0.047 0.047 0.051': PANEL, '0.055 0.055 0.059': PANEL, '0.165 0.169 0.173': CARD, '0.078 0.047 0.016': '0.1 0.055 0.035',
+           '0.071 0.039 0.039': '0.12 0.055 0.045', '0.098 0.098 0.102': CARD, '0.118 0.118 0.125': CARD}
+
+def hud(menu_id, els):
+    root = els[0]['name']; out = []
+    for e in els:
+        for c in e['components']:
+            t = c['type']
+            if 'color' in c and t != 'RectTransform':
+                rgb, a = c['color'].rsplit(' ', 1)
+                if t == 'UnityEngine.UI.Outline':
+                    c['color'], c['distance'] = '0 0 0 0.6', '1.33 -1.33'
+                    continue
+                rgb = HUD_MAP.get(rgb, rgb)
+                if rgb == PANEL and float(a) > 0.6: a = '0.93'
+                if 'tape-' in c.get('png', ''): a = '%.2f' % (float(a) * 0.4)
+                c['color'] = rgb + ' ' + a
+            if t == 'UnityEngine.UI.Text' and c.get('font') in ('lcd.ttf', 'droidsansmono.ttf'): c['font'] = 'robotocondensed-bold.ttf'
+        out.append(e)
+        img = next((c for c in e['components'] if c['type'] in ('UnityEngine.UI.RawImage', 'UnityEngine.UI.Image')), None)
+        if e['parent'] == root and img and img['color'].startswith(PANEL):   # depth: a hairline of light along the top edge
+            out.append({'name': e['name'] + '.hi', 'parent': e['name'], 'components': [{'type': 'UnityEngine.UI.Image', 'color': '1 1 1 0.07'},
+                        {'type': 'RectTransform', 'anchormin': '0 1', 'anchormax': '1 1', 'offsetmin': '6 -1', 'offsetmax': '-6 0'}]})
+    for e in out:   # accent bars sat on the rounded edge and looked detached: inset them like the main HUD's
+        n = e['name'][len(root) + 1:]
+        if menu_id == 'quest_hud' and n.startswith('accent_'): r = rt(e); r['offsetmin'], r['offsetmax'] = '4 -69.33', '6.67 -12'
+        if menu_id == 'aps_prompt' and n.startswith('prompt_box_') is False and n.startswith('accent_'): r = rt(e); r['offsetmin'], r['offsetmax'] = '4 -59.33', '6.67 -10'
+    if menu_id == 'quest_hud':   # the level row repeats the main HUD: drop it, shorten the card
+        drop = ('line_', 'level_', 'rep_track', 'rep_fill', 'rep_label', 'rep_value')
+        out = [e for e in out if not e['name'][len(root) + 1:].startswith(drop)]
+        r = rt(next(e for e in out if e['name'].startswith(root + '.tracker_') and e['parent'] == root)); r['offsetmin'] = '0 -118.67'
+    return out
+
+def aps_rent(els):
+    P2 = els[0]['name'] + '.'
+    for e in els:   # the balance line: bigger, bold, on its own dark plate with an accent edge
+        if e['name'].startswith(P2 + 'balance_'):
+            t = comp(e, 'UnityEngine.UI.Text'); t['fontSize'], t['font'], t['align'] = 14, 'robotocondensed-bold.ttf', 'MiddleLeft'
+            r = rt(e); r['offsetmin'], r['offsetmax'] = '30 -330.67', '282.67 -298.67'
+            i = els.index(e)
+            els.insert(i, {'name': P2 + 'balance_plate', 'parent': e['parent'], 'components': img(CARD + ' 1', '16 -330.67', '282.67 -298.67')})
+            els.insert(i + 1, {'name': P2 + 'balance_edge', 'parent': P2 + 'balance_plate', 'components': img(ACCENT + ' 1', '0 -32', '3 0')})
+            break
+    return els
+
 def apply(menu_id, els):
+    if menu_id == 'aps_rent': return aps_rent(els)
     if menu_id == 'hub_admin': return hub_admin(els)[0]
+    if menu_id in HUDS: return hud(menu_id, els)
     return els
