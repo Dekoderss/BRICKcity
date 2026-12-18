@@ -4250,7 +4250,7 @@ namespace Oxide.Plugins
                 if (built != null) { s.Remove.Add(built); s.Hint = PieceName(built.Piece) + " will be removed at BUILD (" + cfg.RefundPct + "% refund)."; return; }
                 s.Hint = "Nothing to remove here."; return;
             }
-            int planCount = s.Plan.Count + BuiltCount(apt) - s.Remove.Count;
+            int planCount = PieceCount(s, apt);
             int pmax = PieceMax(p.userID, apt);
             if (planCount >= pmax) { s.Hint = "Piece limit reached (" + pmax + "). Skills or VIP doors allow more."; return; }
             if (!TierOpen(p, s.Tier)) { s.Hint = TierName(s.Tier) + " is locked: pick an open LVL."; return; }
@@ -4274,6 +4274,7 @@ namespace Oxide.Plugins
             s.Hint = PieceName(s.Piece) + " planned at " + (char)('A' + x) + (y + 1) + (edge ? " (" + Facing(s.Rot) + " edge)" : "") + ".";
         }
 
+        int PieceCount(BuildSession s, Apt apt) { return s.Plan.Count + (apt == null ? 0 : apt.Pieces.Count(b => (b.Net != 0 || apt == s.Virtual) && !s.Remove.Contains(b))); }
         long PlanCost(BuildSession s) { return s.Plan.Sum(b => (long)PieceCost(b.Piece, b.Tier)); }
         long RemoveRefund(BuildSession s) { if (s.Virtual != null) return 0; return s.Remove.Sum(b => (long)PieceCost(b.Piece, b.Tier)) * cfg.RefundPct / 100; }
 
@@ -4442,12 +4443,13 @@ namespace Oxide.Plugins
             o.Add(E(BeL + ".th", BeL + ".lp", Tx("TOOL", 10, PmDim) + "," + Rt(12, 318, 120, 334)));
             var tools = new[] { "place|PLACE|bcp.c build tool place", "upgrade|UPGRADE|bcp.c build upgradepick", "remove|REMOVE|bcp.c build tool remove" };
             for (int i = 0; i < 3; i++) { var q = tools[i].Split('|'); bool on = s.Tool == q[0]; float x0 = 8 + i * 70; AaBtn(o, BeL + ".t" + i, BeL + ".lp", x0, 338, x0 + 64, 366, q[2], on ? PmAcc : AaBg, q[1], 10, on ? AaOnText : PmText); }
-            int count = BuiltCount(apt) + s.Plan.Count - s.Remove.Count, pmax = PieceMax(p.userID, apt); float frac = Mathf.Clamp01((float)count / Math.Max(1, pmax));
+            int count = PieceCount(s, apt), pmax = PieceMax(p.userID, apt); float frac = Mathf.Clamp01((float)count / Math.Max(1, pmax));
             o.Add(E(BeL + ".lh", BeL + ".lp", Tx("PIECE LIMIT", 10, PmDim) + "," + Rt(12, 378, 120, 394)));
             o.Add(E(BeL + ".lv", BeL + ".lp", Tx(count + " / " + pmax, 12, count >= pmax ? PmRed : PmText, "MiddleRight") + "," + Rt(100, 376, 210, 396)));
             AaBtn(o, BeL + ".lt", BeL + ".lp", 8, 400, 212, 410, "", "0.07 0.075 0.08 1", "", 8, PmText);
             if (frac > 0.02f) AaBtn(o, BeL + ".lf", BeL + ".lp", 8, 400, 8 + Math.Max(10, 204 * frac), 410, "", count >= pmax ? PmRed : AaGold, "", 8, PmText);
-            o.Add(E(BeL + ".tip", BeL + ".lp", Tx("Lay out the room from outside: squares and triangles are floors upstairs, a door comes with its airlock walls, stairs open the next floor.\n\nWhat you put inside later is yours to fill in.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 426, 210, 552)));
+            o.Add(E(BeL + ".tip", BeL + ".lp", Tx("Lay out the room from outside: squares and triangles are floors upstairs, a door comes with its airlock walls, stairs open the next floor.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 426, 210, 482)));
+            o.Add(E(BeL + ".tip2", BeL + ".lp", Tx("What you put inside later is yours to fill in.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 484, 210, 520)));
             // ---- centre: floor tabs, grid, status
             int floors = apt != null ? SizeFloors(apt.Size) : 3;
             for (int f = 1; f <= 3; f++)
@@ -4469,7 +4471,8 @@ namespace Oxide.Plugins
                 var floor = here.FirstOrDefault(kv => !IsEdge(kv.Key.Piece));
                 var below = s.Floor > 1 ? all.FirstOrDefault(kv => kv.Key.X == x && kv.Key.Y == y && kv.Key.F == s.Floor - 1 && kv.Key.Piece == "stairs") : default(KeyValuePair<BPiece, bool>);
                 bool last = s.LastX == x && s.LastY == y;
-                o.Add(E(c, BeF, Bt("bcp.c build cell " + x + " " + y, last ? "0.22 0.25 0.28 1" : cellC) + "," + Rt(cx + 1.5f, cy + 1.5f, cx + BeCell - 1.5f, cy + BeCell - 1.5f)));
+                o.Add(E(c, BeF, Slot("bpiece") + "," + Rt(cx + 1.5f, cy + 1.5f, cx + BeCell - 1.5f, cy + BeCell - 1.5f)));   // drop target; Rust paints slots dark, the cell button on top hides that
+                c += ".b"; o.Add(E(c, c.Substring(0, c.Length - 2), Bt("bcp.c build cell " + x + " " + y, last ? "0.22 0.25 0.28 1" : cellC) + "," + Full()));
                 float w = BeCell - 3f;
                 if (floor.Key != null)
                 {
@@ -4487,7 +4490,6 @@ namespace Oxide.Plugins
                     o.Add(E(c + ".e" + b.Rot, c, Img(col) + "," + edge(b.Rot)));
                     if (b.Piece == "maindoor") foreach (var r2 in new[] { (b.Rot + 90) % 360, (b.Rot + 270) % 360 }) o.Add(E(c + ".a" + b.Rot + "_" + r2, c, Img("0.55 0.6 0.66 0.9") + "," + edge(r2)));
                 }
-                o.Add(E(c + ".sl", c, Img("0 0 0 0") + "," + Slot("bpiece") + "," + Full()));   // drop target, on top; a click still reaches the cell under it
             }
             AaBtn(o, BeL + ".st", BeF, 252, 596, 900, 624, "", "0.078 0.09 0.102 1", "", 10, PmText);
             o.Add(E(BeL + ".stt", BeL + ".st.b", Tx(s.Hint != "" ? s.Hint : PaletteName(s.Piece) + "  -  " + TierName(s.Tier) + "  -  " + Money(PieceCost(s.Piece, s.Tier)) + (IsEdge(s.Piece) ? "  -  facing " + Facing(s.Rot) : ""), 11, PmText) + "," + Rt(14, 0, 520, 28)));
