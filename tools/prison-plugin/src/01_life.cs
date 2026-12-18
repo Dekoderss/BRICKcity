@@ -82,6 +82,7 @@
             if (!permission.GroupHasPermission("default", PermUse)) permission.GrantGroupPermission("default", PermUse, this);   // every player may use the menus
             ApsStart(); PropsStart(); LimitsStart(); ZonesStart(); NpcStart(); QuestsStart(); PianoStart();
             timer.Every(1f, Tick1);
+            timer.Every(0.2f, LookFast);   // door / prop prompts: 5x a second so looking at a door feels instant
             timer.Every(2f, Tick2);
             timer.Every(5f, Tick5);
             timer.Every(60f, Tick60);
@@ -155,7 +156,6 @@
                 if (!Real(p) || p.IsSleeping() || p.IsDead()) continue;
                 try { ZonesTick(p); } catch (Exception e) { PrintError("Zones tick: " + e.Message); }
                 try { RollCallSeen(p); } catch (Exception e) { PrintError("Roll call: " + e.Message); }
-                try { LookTick(p); } catch (Exception e) { PrintError("Look tick: " + e.Message); }
             }
             try { RollCallTick(); } catch (Exception e) { PrintError("Roll call tick: " + e.Message); }
             try { LawTick1(); } catch (Exception e) { PrintError("Law tick: " + e.Message); }
@@ -201,6 +201,14 @@
         }
         // each second: what the player looks at (rent prompt, prop prompt); only players near a marked door or prop do a ray
         void LookTick(BasePlayer p) { ApsLook(p); PropLook(p); }
+        void LookFast()
+        {
+            foreach (var p in BasePlayer.activePlayerList)
+            {
+                if (!Real(p) || p.IsSleeping() || p.IsDead()) continue;
+                try { LookTick(p); } catch (Exception e) { PrintError("Look tick: " + e.Message); }
+            }
+        }
 
         // text boxes: "bcp.ui input <menu>.<part id>" (Enter) carry the typed text
         void MenuInput(BasePlayer p, string part, string text)

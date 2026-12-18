@@ -26,7 +26,7 @@
             o.Add(E(name + ".cl", name, AaPng(AaCap, bg) + "," + Rt(0, 0, Math.Min(h, w), h)));
             if (w > h) { o.Add(E(name + ".cr", name, AaPng(AaCap, bg) + "," + Rt(w - h, 0, w, h))); o.Add(E(name + ".cm", name, Img(bg) + "," + Rt(h / 2, 0, w - h / 2, h))); }
             o.Add(E(name + ".b", name, Bt(cmd, "0 0 0 0") + "," + Full()));
-            if (text != "") o.Add(E(name + ".t", name, Tx(text, size, tc, "MiddleCenter") + "," + Full()));
+            if (text != "") o.Add(E(name + ".t", name + ".b", Tx(text, size, tc, "MiddleCenter") + "," + Full()));   // under the button: a Text on top of it would catch the click
         }
 
         // ---------- rent since wipe: every rent payment goes through here
@@ -115,9 +115,10 @@
             v.Color("27qixh", cfg.DefaultHouses ? PmGood : "0.3 0.3 0.32 1").Text("hwzwks", "Default houses " + (cfg.DefaultHouses ? "ON" : "OFF") + " (map doors within 250 m)");
             v.Text("5n5oon", sel != null ? "             DONE EDITING" : "             CREATE APARTMENT");
             if (sel != null) v.Command("5n5oon", "bcp.c aps admin edit 0");
-            v.Text("5phl95", "Look at a map door, then add it as a\nrentable door. Exit spot = where you stand.\nNPC HOMES marks the selected door as an NPC home.");
+            v.Text("5phl95", "NEW = add the door you look at (you = its exit). PICK = E toggles doors, ALL = same model, DONE adds.");
+            v.Text("uu6h0f", "         NEW").Text("4bknuh", "         RELOAD").Text("446t3a", "         NPC");
 
-            AaBtn(o, AaL + ".bca", AaFrame, 916, 11, 984, 39, "bcp.c bca", AaBg, "BACK TO BCA", 9, PmText);
+            AaBtn(o, AaL + ".bca", AaFrame, 936, 11, 984, 39, "bcp.c bca", AaBg, "BCA", 10, PmText);
             AaStat(o, s);
             AaToolbar(o, s);
             AaSide(o, v, s);
@@ -137,9 +138,9 @@
             o.Add(E(n + ".bd", n, "{\"type\":\"UnityEngine.UI.RawImage\",\"color\":\"0.851 0.706 0.38 0.18\",\"png\":\"__PNG_shape-5a5z5eit7lv4.png__\"}," + Rt(10.67f, 5, 42.67f, 37)));
             o.Add(E(n + ".ic", n, "{\"type\":\"UnityEngine.UI.RawImage\",\"color\":\"" + AaGold + "\",\"png\":\"__PNG_shape-1m2ku4u1wc38vy.png__\"}," + Rt(18.67f, 13, 34.67f, 29)));
             o.Add(E(n + ".l", n, Tx("RENT SINCE WIPE", 9, PmDim) + "," + Rt(53, 4, 148, 15)));
-            o.Add(E(n + ".v", n, Tx(Money(apsData.WipeRent), 18, AaGold) + "," + Rt(53, 13, 148, 31)));
+            o.Add(E(n + ".v", n, Tx(Money(apsData.WipeRent), 17, AaGold) + "," + Rt(53, 10, 148, 32)));
             var top = apsData.WipePaid.OrderByDescending(x => x.Value).FirstOrDefault();
-            o.Add(E(n + ".t", n, Tx(top.Key != 0 ? "TOP: " + WipeName(top.Key) : "no rent paid yet", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(53, 29, 148, 40)));
+            o.Add(E(n + ".t", n, Tx(top.Key != 0 ? "TOP: " + WipeName(top.Key) : "no rent paid yet", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(53, 30, 148, 41)));
             o.Add(E(n + ".b", n, Bt("bcp.c aps admin profile", "0 0 0 0") + "," + Full()));
         }
 
@@ -175,7 +176,7 @@
                 o.Add(E(n, AaL + ".h", Bt("bcp.c aps admin sort " + keys[i], "0 0 0 0") + "," + Rt(AaCol[i] - 2, 0, AaCol[i + 1] - 4, 21)));
                 o.Add(E(n + ".t", n, Tx(txt[i] + (on ? (s.Desc ? "  -" : "  +") : ""), 9, on ? PmAcc : PmDim) + "," + Rt(2, 0, 120, 21)));
             }
-            o.Add(E(AaL + ".hx", AaL + ".h", Tx(s.SelMode ? "CLICK ROWS TO SELECT" : "ACTIONS", 9, s.SelMode ? PmAcc : PmDim, "MiddleRight") + "," + Rt(520, 0, 694, 21)));
+            o.Add(E(AaL + ".hx", AaL + ".h", Tx(s.SelMode ? "CLICK ROWS TO SELECT" : "ACTIONS", 9, s.SelMode ? PmAcc : PmDim, "MiddleRight") + "," + Rt(612, 0, 694, 21)));
         }
 
         void AaRows(List<string> o, ApsView s, List<AptDoor> list)
@@ -184,7 +185,7 @@
             float ch = Math.Max(350, shown * AaRowH + (more ? 40 : 4));
             const string sv = AaL + ".sv";
             o.Add(E(sv, AaFrame, Img("0 0 0 0.18") + "," + PmScroll(ch) + "," + Rt(16, 166, 725.33f, 516)));
-            if (list.Count == 0) o.Add(E(sv + ".none", sv, Tx(apsData.Doors.Count == 0 ? "No doors yet: look at a map door and press ADD DOOR I LOOK AT." : "Nothing matches this filter or search.", 11, PmDim, "MiddleCenter") + "," + Rt(0, 20, 699, 60)));
+            if (list.Count == 0) o.Add(E(sv + ".none", sv, Tx(apsData.Doors.Count == 0 ? "No doors yet: look at a map door and press NEW (or PICK to add many)." : "Nothing matches this filter or search.", 11, PmDim, "MiddleCenter") + "," + Rt(0, 20, 699, 60)));
             for (int i = 0; i < shown; i++) AaRow(o, s, list[i], i);
             if (more) AaBtn(o, sv + ".more", sv, 250, shown * AaRowH + 6, 450, shown * AaRowH + 32, "bcp.c aps admin more", PmBtn, "SHOW " + Math.Min(80, list.Count - shown) + " MORE  (" + (list.Count - shown) + " hidden)", 10, PmText);
         }
@@ -231,7 +232,7 @@
         static void AaIcon(List<string> o, string name, string parent, float x, string cmd, string png, string color)
         {
             o.Add(E(name, parent, AaPng(AaCap, AaBg) + "," + Rt(x, 3, x + 24, 27))); o.Add(E(name + ".b", name, Bt(cmd, "0 0 0 0") + "," + Full()));
-            o.Add(E(name + ".i", name, "{\"type\":\"UnityEngine.UI.RawImage\",\"color\":\"" + color + "\",\"png\":\"__PNG_" + png + "__\"}," + Rt(5.33f, 5.33f, 18.67f, 18.67f)));
+            o.Add(E(name + ".i", name + ".b", "{\"type\":\"UnityEngine.UI.RawImage\",\"color\":\"" + color + "\",\"png\":\"__PNG_" + png + "__\"}," + Rt(5.33f, 5.33f, 18.67f, 18.67f)));
         }
         static string AaStatusColor(string s) { return s == "FREE" ? "0.553 0.651 0.322" : s == "VIP" ? "0.851 0.706 0.38" : s == "OVERDUE" ? "0.749 0.278 0.212" : s == "BUILDING" ? "0.5 0.565 0.592" : s == "RENTED" ? "0.808 0.376 0.208" : "0.45 0.427 0.39"; }
 
@@ -331,7 +332,18 @@
         {
             string[][] tabs = { new[] { "edit", "EDIT" }, new[] { "layout", "LAYOUT" }, new[] { "rules", "RULES" }, new[] { "city", "CITY" } }; float x = 736;
             foreach (var tb in tabs) { bool on = s.Side == tb[0]; AaBtn(o, AaL + ".tab" + tb[0], AaFrame, x, 110, x + 59, 136, "bcp.c aps admin side " + tb[0], on ? PmAcc : AaBg, tb[1], 10, on ? AaOnText : PmText); x += 63; }
-            if (s.Side == "edit") return;
+            if (s.Side == "edit")
+            {
+                // the map door card: NEW / RELOAD / NPC come from the export, the rest is drawn here
+                AaBtn(o, AaL + ".mp", AaFrame, 810, 450, 866, 476, "bcp.c aps select", AaBg, "PICK", 9, PmText);
+                AaBtn(o, AaL + ".ma", AaFrame, 870, 450, 918, 476, "bcp.c aps select all", AaBg, "ALL", 9, PmText);
+                AaBtn(o, AaL + ".md", AaFrame, 922, 450, 973.33f, 476, "bcp.c aps select done", AaBg, "DONE", 9, PmGood);
+                AaBtn(o, AaL + ".mw", AaFrame, 890, 482, 973.33f, 508, "bcp.c aps doors", AaBg, "DOOR RULES", 9, PmText);
+                AaBtn(o, AaL + ".mn", AaFrame, 746.67f, 514, 826, 540, "bcp.c aps select near 30", AaBg, "NEAR 30 M", 9, PmText);
+                AaBtn(o, AaL + ".ml", AaFrame, 830, 514, 900, 540, "bcp.c aps admin fixlocks", AaBg, "FIX LOCKS", 9, PmText);
+                AaBtn(o, AaL + ".mt", AaFrame, 904, 514, 973.33f, 540, "bcp.c aps admin goto", AaBg, "TP DOOR", 9, PmText);
+                return;
+            }
             v.Hidden("jxaadd").Hidden("7p8yld");
             o.Add(E(AaL + ".sd", AaFrame, AaPng("shape-lk4gxr1u6bgxb.png", "0.122 0.125 0.129 1") + "," + Rt(736, 140, 984, 544)));
             if (s.Side == "layout") AaLayout(o, s); else if (s.Side == "city") AaCity(o, s); else AaRules(o, s);
@@ -590,6 +602,7 @@
                 }
                 case "sort": { var k = Arg(a, 1, "id"); if (s.Sort == k) s.Desc = !s.Desc; else { s.Sort = k; s.Desc = k == "paid" ? false : k == "rent"; } return true; }
                 case "side": s.Side = Arg(a, 1, "edit"); return true;
+                case "fixlocks": { int k = 0; foreach (var d in apsData.Doors.Values) { DoorApply(d); k++; } Msg(p, "Locks and rules put back on " + k + " door(s)."); return false; }
                 case "city": return AaCityCmd(p, s, a);
                 case "venue": return AaVenueCmd(p, s, Arg(a, 1));
                 case "inspot":

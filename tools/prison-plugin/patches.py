@@ -187,7 +187,7 @@ def aps_admin(els):
             if comp(c, 'UnityEngine.UI.Text'): x1 = 145
             cr['offsetmin'], cr['offsetmax'] = fmt(x0, y0), fmt(x1, y1)
     for e in out:
-        if e['name'] == P2 + 'title_v2xzy2': rt(e)['offsetmin'], rt(e)['offsetmax'] = '58.67 -34.67', '866.67 -13.33'   # no subtitle: centre the title
+        if e['name'] == P2 + 'title_v2xzy2': rt(e)['offsetmin'], rt(e)['offsetmax'] = '58.67 -39', '866.67 -11'   # no subtitle: centre the title (19 pt needs > 22 px or Rust hides it)
         for c in e['components']:
             if 'color' not in c or c['type'] == 'RectTransform': continue
             if c['type'] == 'UnityEngine.UI.Outline': c['color'] = '0 0 0 0.6'; continue
@@ -197,6 +197,14 @@ def aps_admin(els):
     # right card 1 sits under the EDIT / LAYOUT / RULES / CITY tabs
     for e in out:
         if e['name'] == P2 + 'card_jxaadd': rt(e)['offsetmin'], rt(e)['offsetmax'] = '736 -393.33', '984 -140'
+    # map door card: one-line help, then three rows of 26 px (NEW is short, code-drawn PICK / ALL / DONE etc. fill the rest)
+    spots = {'doors_help_': ((10.67, -46), (237.33, -22)), 'add_door_': ((10.67, -76), (70, -50)), 'reload_files_': ((10.67, -108), (80, -82)), 'npc_homes_': ((84, -108), (150, -82))}
+    for e in out:
+        n = e['name'][len(P2):]
+        for k, ((a, b), (c, d)) in spots.items():
+            if n.startswith(k) and e['parent'] == P2 + 'card_7p8yld': rt(e)['offsetmin'], rt(e)['offsetmax'] = fmt(a, b), fmt(c, d)
+        if e['parent'] == P2 + 'card_7p8yld' or not n.startswith(tuple(spots)): continue
+        if comp(e, 'UnityEngine.UI.RawImage'): rt(e)['offsetmin'], rt(e)['offsetmax'] = '6 -20', '20 -6'   # button icons, centred in 26 px
     # rounded buttons: two rounded-square caps + a plain middle under a see-through button (like AaBtn in 21_apsadmin.cs)
     ACC, BG, TXT = '0.808 0.376 0.208 1', '0.18 0.169 0.157 1', '0.925 0.914 0.886 1'
     res = []
@@ -210,7 +218,7 @@ def aps_admin(els):
                 if png: c['png'] = '__PNG_shape-5a5z5eit7lv4.png__'
                 res.append({'name': e['name'] + '_r' + k, 'parent': e['parent'], 'components': [c, {'type': 'RectTransform', 'anchormin': '0 1', 'anchormax': '0 1', 'offsetmin': fmt(a, y0), 'offsetmax': fmt(b, y1)}]})
             piece('l', x0, x0 + h, True); piece('r', x1 - h, x1, True); piece('m', x0 + h / 2, x1 - h / 2, False)
-            b = comp(e, 'UnityEngine.UI.Button'); b['normalColor'] = b['selectedColor'] = '0 0 0 0'; b['highlightedColor'] = b['pressedColor'] = '1 1 1 0.08'
+            b = comp(e, 'UnityEngine.UI.Button'); b['color'] = b['normalColor'] = b['selectedColor'] = '0 0 0 0'; b['highlightedColor'] = b['pressedColor'] = '1 1 1 0.06'   # see-through: the caps show
         if n.startswith('add_door_') and e['name'].count('.') == 3:   # ADD DOOR goes neutral: light text and icon
             for c in e['components']:
                 if 'color' in c and c['type'] != 'RectTransform': c['color'] = TXT
