@@ -80,7 +80,7 @@
             if (ImageLibrary == null) PrintWarning("Pictures need the ImageLibrary plugin (umod.org/plugins/imagelibrary). Menus work without it, just without pictures.");
             else AddToImageLibrary();
             if (!permission.GroupHasPermission("default", PermUse)) permission.GrantGroupPermission("default", PermUse, this);   // every player may use the menus
-            ApsStart(); PropsStart(); LimitsStart(); ZonesStart(); NpcStart(); QuestsStart();
+            ApsStart(); PropsStart(); LimitsStart(); ZonesStart(); NpcStart(); QuestsStart(); PianoStart();
             timer.Every(1f, Tick1);
             timer.Every(2f, Tick2);
             timer.Every(5f, Tick5);
@@ -103,7 +103,7 @@
         {
             unloading = true;
             SaveAll();
-            NpcStop(); MarkersStop(); ApsStop();
+            NpcStop(); MarkersStop(); ApsStop(); PianoStop();
             foreach (var p in BasePlayer.activePlayerList) { CuiHelper.DestroyUi(p, "bcp.settings"); foreach (var id in menus.Keys) CuiHelper.DestroyUi(p, Prefix + "." + id); }
         }
         void OnServerSave() { SaveAll(); }
