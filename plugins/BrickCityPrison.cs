@@ -3879,72 +3879,75 @@ namespace Oxide.Plugins
             var cards = new List<Action<List<string>, string>>();
             var o = new List<string>();
             o.Add(E("bcp.mine", "Overlay", "{\"type\":\"UnityEngine.UI.Image\",\"color\":\"0 0 0 0.72\",\"material\":\"assets/content/ui/uibackgroundblur.mat\"}," + Full() + ",{\"type\":\"NeedsCursor\"},{\"type\":\"NeedsKeyboard\"}"));
-            o.Add(E("bcp.mine.w", "bcp.mine", Img(PmBg) + ",{\"type\":\"RectTransform\",\"anchormin\":\"0.5 0.5\",\"anchormax\":\"0.5 0.5\",\"offsetmin\":\"-480 -300\",\"offsetmax\":\"480 300\"},{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"0 0 0 0.6\",\"distance\":\"2 -2\"}"));
-            o.Add(E("bcp.mine.hd", "bcp.mine.w", Img(PmHead) + "," + Rt(0, 0, 960, 60)));
-            o.Add(E("bcp.mine.hd.a", "bcp.mine.hd", Img(PmAcc) + "," + Rt(0, 0, 5, 60)));
-            o.Add(E("bcp.mine.hd.t", "bcp.mine.hd", Tx("MY DOORS", 26, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(22, 2, 300, 40)));
-            o.Add(E("bcp.mine.hd.s", "bcp.mine.hd", Tx("Your apartment, your businesses and the doors you hold a key to.  Cash: " + Money(D(p).Cash), 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 38, 600, 56)));
-            Button(o, "bcp.mine.find", "bcp.mine.hd", 640, 14, 810, 46, "bcp.c mydoors find", PmBtn, "FIND A PLACE TO RENT", 10, PmText);
-            Button(o, "bcp.mine.x", "bcp.mine.hd", 818, 14, 940, 46, "bcp.c mydoors close", PmBtn, "CLOSE", 12, PmText);
-            float y = 72; int k = 0;
+            int wAt = o.Count;   // the window goes here once its height is known (it fits what it holds)
+            o.Add(E("bcp.mine.hd", "bcp.mine.w", Img("0.094 0.09 0.082 1") + "," + Rt(0, 0, 960, 56)));
+            o.Add(E("bcp.mine.hd.bg", "bcp.mine.hd", AaPng("shape-1sl8vd71hi2153.png", PmAcc) + "," + Rt(16, 10, 50, 44)));
+            o.Add(E("bcp.mine.hd.i", "bcp.mine.hd", AaPng("shape-16wpar6jnenrw.png", "0.1 0.06 0.04 1") + "," + Rt(21, 15, 45, 39)));
+            o.Add(E("bcp.mine.hd.t", "bcp.mine.hd", Tx("MY DOORS", 19, PmText) + "," + Rt(62, 6, 400, 34)));
+            o.Add(E("bcp.mine.hd.s", "bcp.mine.hd", Tx("Your apartment, businesses and keys   -   cash <color=#d9b461>" + Money(D(p).Cash) + "</color>", 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(62, 31, 600, 49)));
+            AaBtn(o, "bcp.mine.find", "bcp.mine.hd", 726, 13, 904, 43, "bcp.c mydoors find", AaBg, "FIND A PLACE TO RENT", 10, PmText);
+            AaBtn(o, "bcp.mine.x", "bcp.mine.hd", 912, 12, 944, 44, "bcp.c mydoors close", "0.62 0.2 0.16 1", "X", 14, "1 1 1 1");
+            float y = 68; int k = 0;
             Func<string, float, string> card = (title, h) =>
             {
                 var n = "bcp.mine.c" + k++;
-                o.Add(E(n + ".sh", "bcp.mine.w", Img("0 0 0 0.45") + "," + Rt(18, y + 3, 944, y + h + 3)));
-                o.Add(E(n, "bcp.mine.w", Img(PmCard) + "," + Rt(16, y, 942, y + h)));
-                o.Add(E(n + ".t", n, Tx(title, 16, PmText, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(14, 6, 600, 32)));
-                y += h + 12; return n;
+                o.Add(E(n, "bcp.mine.w", Img("0.15 0.143 0.134 1") + "," + Rt(16, y, 944, y + h)));
+                o.Add(E(n + ".t", n, Tx(title, 15, PmText) + "," + Rt(14, 6, 600, 32)));
+                y += h + 8; return n;
             };
             if (off != null)
             {
                 var n = card("FOR RENT: " + Up(off.Label), 110);
                 o.Add(E(n + ".i", n, Tx("A business in " + off.Block + ". " + Money(BizRent(off)) + " per day, up to " + RI(off, "maxdays") + " days ahead. You get the keys, decide when it's open and can give staff keys." + (off.Desc != "" ? "\n" + off.Desc : ""), 11, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 900, 70)));
                 var ds = new[] { 1, 3, 7 };
-                for (int i = 0; i < 3; i++) Button(o, n + ".r" + i, n, 14 + i * 170, 74, 178 + i * 170, 102, "bcp.c mydoors bizrent " + off.Id + " " + ds[i], i == 0 ? PmAcc : PmBtn, "RENT " + ds[i] + " DAY" + (ds[i] > 1 ? "S" : "") + "  " + Money((long)BizRent(off) * ds[i]), 10, i == 0 ? "0.08 0.05 0.03 1" : PmText);
+                for (int i = 0; i < 3; i++) AaBtn(o, n + ".r" + i, n, 14 + i * 170, 74, 178 + i * 170, 102, "bcp.c mydoors bizrent " + off.Id + " " + ds[i], i == 0 ? PmAcc : AaBg, "RENT " + ds[i] + " DAY" + (ds[i] > 1 ? "S" : "") + "  " + Money((long)BizRent(off) * ds[i]), 10, i == 0 ? AaOnText : PmText);
             }
             if (apt != null)
             {
                 var d = DoorOf(apt); var left = apt.PaidUntil - Now();
-                var n = card("APARTMENT " + Up(d.Label), 120);
+                var n = card("APARTMENT " + Up(d.Label), 108);
                 o.Add(E(n + ".i", n, Tx(d.Block + "  -  " + SizeName(apt.Size) + "  -  " + Money(RentFor(apt, p)) + "/day  -  " + (left > 0 ? "paid for " + Dur(left) : "OVERDUE " + Dur(-left)) + "  -  " + apt.Keys.Count + " keys given", 11, left < 12 * 3600 ? "1 0.6 0.5 1" : PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 900, 54)));
                 var b = new[] { "aptcmd pay 1|PAY 1 DAY", "aptcmd pay max|PAY MAX", "apt aps_keys|KEYS & PIN", "apt aps_upgrade|LAYOUT", "aptcmd home|GO HOME", "apt aps_leave|GIVE BACK" };
-                for (int i = 0; i < b.Length; i++) { var x = b[i].Split('|'); Button(o, n + ".b" + i, n, 14 + i * 150, 66, 158 + i * 150, 96, "bcp.c mydoors " + x[0], i == 0 ? PmAcc : PmBtn, x[1], 10, i == 0 ? "0.08 0.05 0.03 1" : PmText); }
+                for (int i = 0; i < b.Length; i++) { var x = b[i].Split('|'); AaBtn(o, n + ".b" + i, n, 14 + i * 151, 64, 159 + i * 151, 94, "bcp.c mydoors " + x[0], i == 0 ? PmAcc : AaBg, x[1], 10, i == 0 ? AaOnText : PmText); }
             }
             foreach (var d in biz)
             {
                 var left = d.PaidUntil - Now(); var n = card("BUSINESS " + Up(d.ShopName != "" ? d.ShopName : d.Label), 170);
                 o.Add(E(n + ".i", n, Tx(d.Label + ", " + d.Block + "  -  " + Money(BizRent(d)) + "/day  -  " + (left > 0 ? "paid for " + Dur(left) : "OVERDUE, " + RI(d, "grace") + " h to pay") + "  -  " + (d.ShopOpen || !RB(d, "owneropen") ? "OPEN to customers" : "CLOSED"), 11, left < 12 * 3600 ? "1 0.6 0.5 1" : PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 900, 54)));
-                if (RB(d, "owneropen")) Button(o, n + ".op", n, 14, 60, 164, 90, "bcp.c mydoors open " + d.Id, d.ShopOpen ? PmGood : "0.26 0.11 0.09 1", d.ShopOpen ? "OPEN  (click to close)" : "CLOSED  (click to open)", 10, d.ShopOpen ? "0.06 0.08 0.03 1" : "1 0.65 0.6 1");
-                Button(o, n + ".p1", n, 170, 60, 290, 90, "bcp.c mydoors bizrent " + d.Id + " 1", PmAcc, "PAY 1 DAY", 10, "0.08 0.05 0.03 1");
-                Button(o, n + ".p7", n, 296, 60, 416, 90, "bcp.c mydoors bizrent " + d.Id + " 30", PmBtn, "PAY MAX", 10, PmText);
-                Button(o, n + ".mk", n, 422, 60, 520, 90, "bcp.c mydoors mark " + d.Id, PmBtn, "MARK", 10, PmText);
+                if (RB(d, "owneropen")) AaBtn(o, n + ".op", n, 14, 60, 164, 90, "bcp.c mydoors open " + d.Id, d.ShopOpen ? PmGood : "0.26 0.11 0.09 1", d.ShopOpen ? "OPEN  (click to close)" : "CLOSED  (click to open)", 10, d.ShopOpen ? "0.06 0.08 0.03 1" : "1 0.65 0.6 1");
+                AaBtn(o, n + ".p1", n, 170, 60, 290, 90, "bcp.c mydoors bizrent " + d.Id + " 1", PmAcc, "PAY 1 DAY", 10, AaOnText);
+                AaBtn(o, n + ".p7", n, 296, 60, 416, 90, "bcp.c mydoors bizrent " + d.Id + " 30", AaBg, "PAY MAX", 10, PmText);
+                AaBtn(o, n + ".mk", n, 422, 60, 520, 90, "bcp.c mydoors mark " + d.Id, AaBg, "MARK", 10, PmText);
                 var sure = DU(p).Sure == "giveup" + d.Id;
-                Button(o, n + ".gu", n, 526, 60, 650, 90, "bcp.c mydoors giveup " + d.Id, sure ? PmRed : PmBtn, sure ? "SURE? CLICK AGAIN" : "GIVE IT BACK", 10, PmText);
+                AaBtn(o, n + ".gu", n, 526, 60, 650, 90, "bcp.c mydoors giveup " + d.Id, sure ? PmRed : AaBg, sure ? "SURE? CLICK AGAIN" : "GIVE IT BACK", 10, PmText);
                 if (RB(d, "rename"))
                 {
-                    o.Add(E(n + ".nb", n, Img(PmBox) + "," + Rt(656, 60, 912, 90)));
+                    o.Add(E(n + ".nb", n, Img("0.07 0.068 0.064 1") + "," + Rt(656, 60, 912, 90)));
                     if (d.ShopName == "") o.Add(E(n + ".np", n + ".nb", Tx("shop name, Enter", 10, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(8, 0, 250, 30)));
                     o.Add(E(n + ".ni", n + ".nb", PmInput(d.ShopName, "bcp.c mydoors name " + d.Id, 11, "MiddleLeft", 24) + "," + Rt(8, 0, 250, 30)));
                 }
                 o.Add(E(n + ".sl", n, Tx("STAFF KEYS " + d.Keys.Count + "/" + RI(d, "staff"), 10, PmDim, "MiddleLeft") + "," + Rt(14, 100, 200, 116)));
                 if (d.Keys.Count < RI(d, "staff"))
                 {
-                    o.Add(E(n + ".sb", n, Img(PmBox) + "," + Rt(14, 122, 214, 152)));
+                    o.Add(E(n + ".sb", n, Img("0.07 0.068 0.064 1") + "," + Rt(14, 122, 214, 152)));
                     o.Add(E(n + ".sp", n + ".sb", Tx("player name, Enter", 10, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(8, 0, 196, 30)));
                     o.Add(E(n + ".si", n + ".sb", PmInput("", "bcp.c mydoors staff " + d.Id + " add", 11, "MiddleLeft", 32) + "," + Rt(8, 0, 196, 30)));
                 }
                 for (int i = 0; i < d.Keys.Count && i < 5; i++)
-                    Button(o, n + ".k" + i, n, 222 + i * 140, 122, 356 + i * 140, 152, "bcp.c mydoors staff " + d.Id + " del " + d.Keys[i], PmBtn, NameOf(d.Keys[i]) + "  x", 10, PmText);
+                    AaBtn(o, n + ".k" + i, n, 222 + i * 140, 122, 356 + i * 140, 152, "bcp.c mydoors staff " + d.Id + " del " + d.Keys[i], AaBg, NameOf(d.Keys[i]) + "  x", 10, PmText);
             }
-            foreach (var d in staffOf) { var n = card("STAFF AT " + Up(d.ShopName != "" ? d.ShopName : d.Label), 70); o.Add(E(n + ".i", n, Tx("Run by " + d.OwnerName + ". Your staff key opens it any time.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); Button(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, PmBtn, "MARK", 10, PmText); }
-            foreach (var a2 in keyApts) { var d = DoorOf(a2); var n = card("KEY TO " + Up(d.Label), 70); o.Add(E(n + ".i", n, Tx(a2.OwnerName + "'s apartment in " + d.Block + ". Open the door to walk in.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); Button(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, PmBtn, "MARK", 10, PmText); }
+            foreach (var d in staffOf) { var n = card("STAFF AT " + Up(d.ShopName != "" ? d.ShopName : d.Label), 70); o.Add(E(n + ".i", n, Tx("Run by " + d.OwnerName + ". Your staff key opens it any time.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); AaBtn(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, AaBg, "MARK", 10, PmText); }
+            foreach (var a2 in keyApts) { var d = DoorOf(a2); var n = card("KEY TO " + Up(d.Label), 70); o.Add(E(n + ".i", n, Tx(a2.OwnerName + "'s apartment in " + d.Block + ". Open the door to walk in.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); AaBtn(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, AaBg, "MARK", 10, PmText); }
             if (k == 0)
             {
                 var n = card("NOTHING YET", 110);
                 o.Add(E(n + ".i", n, Tx("You don't rent anything and hold no keys. Rent an apartment at the housing office, or find a business door marked FOR RENT and try to open it.", 11, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 36, 900, 70)));
-                Button(o, n + ".b", n, 14, 72, 250, 100, "bcp.c mydoors find", PmAcc, "FIND AN APARTMENT", 11, "0.08 0.05 0.03 1");
+                AaBtn(o, n + ".b", n, 14, 72, 250, 100, "bcp.c mydoors find", PmAcc, "FIND AN APARTMENT", 11, AaOnText);
             }
-            if (y > 600) o.Add(E("bcp.mine.more", "bcp.mine.w", Tx("(more below the window: close something you don't need)", 9, PmDim, "MiddleCenter") + "," + Rt(0, 580, 960, 598)));
+            float H = Math.Min(Math.Max(y + 8, 200), 680);
+            o.Insert(wAt, E("bcp.mine.w", "bcp.mine", Img("0.078 0.082 0.086 0.97") + ",{\"type\":\"RectTransform\",\"anchormin\":\"0.5 0.5\",\"anchormax\":\"0.5 0.5\",\"offsetmin\":\"-480 " + F(-H / 2) + "\",\"offsetmax\":\"480 " + F(H / 2) + "\"}"));
+            o.Insert(wAt + 1, E("bcp.mine.cc", "bcp.mine.w", AaPng("textures-tex-concrete.png", "1 1 1 0.05") + "," + Full()));
+            if (y > 680) o.Add(E("bcp.mine.more", "bcp.mine.w", Tx("(more below: give back something you don't need)", 9, PmDim, "MiddleCenter") + "," + Rt(0, 660, 960, 678)));
             SetSend(p, o, "bcp.mine");
         }
 
