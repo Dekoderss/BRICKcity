@@ -156,7 +156,17 @@ def aps_rent(els):
             break
     return els
 
+def prof_skills(els):
+    # the Skills tab body is drawn in code (FillSkills in 55_prof.cs): keep the window, header and tabs, drop the rest
+    P2 = els[0]['name'] + '.'; gone = set(); out = []
+    for e in els:
+        if e['parent'] in gone or (e['parent'] == P2 + 'frame' and e['name'][len(P2):].startswith(('tree_', 'points_box_'))):
+            gone.add(e['name']); continue
+        out.append(e)
+    return out
+
 def apply(menu_id, els):
+    if menu_id == 'prof_skills': return prof_skills(els)
     if menu_id == 'aps_rent': return aps_rent(els)
     if menu_id == 'hub_admin': return hub_admin(els)[0]
     if menu_id in HUDS: return hud(menu_id, els)

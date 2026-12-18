@@ -345,8 +345,9 @@
                     int r; d.Ranks.TryGetValue(s.Id, out r); d.Ranks[s.Id] = r + 1;
                     Msg(p, s.Name + " rank " + (r + 1) + ": " + FxText(s, s.Ranks[r].Value) + ".");
                     if (s.Effect == "storage.extra") LimitsRecount();
-                    Refresh(p, "prof_skills"); return;
+                    skillSel[p.userID] = s.Id; Refresh(p, "prof_skills"); return;
                 }
+                case "pick": skillSel[p.userID] = Arg(a, 1); Refresh(p, "prof_skills"); return;
                 case "plans": Msg(p, "Skill plans: coming with the next update. Use CLEAN SLATE to respec a tree."); return;
                 case "record":
                 {
@@ -364,47 +365,125 @@
             }
             Open(p, "rap_sheet");
         }
+        // Skills tab: the exported body was replaced (patches.py drops it); everything under the tabs is drawn here.
+        // Left: the trees. Right: the picked tree as rows of item-icon cards, the capstone, and a detail card for the picked skill.
+        readonly Dictionary<ulong, string> skillSel = new Dictionary<ulong, string>();
+        const string SkAcc = "1 0.478 0.102", SkGood = "0.443 0.678 0.373", SkText = "0.925 0.914 0.886 1", SkDim = "0.627 0.62 0.588 1",
+                     SkWarn = "0.86 0.47 0.38 1", SkDark = "0.078 0.047 0.016 1", SkCardPng = "__PNG_shape-11s0prr1f5fw6j.png__", SkPanelPng = "__PNG_shape-1kri9lzaxnkad.png__";
+        static string SkIcon(string shortname, string color)
+        {
+            var def = ItemManager.FindItemDefinition(shortname ?? ""); if (def == null) return null;
+            return "{\"type\":\"UnityEngine.UI.Image\",\"itemid\":" + def.itemid + ",\"color\":\"" + color + "\"}";
+        }
+        static string SkPng(string png, string color) { return "{\"type\":\"UnityEngine.UI.RawImage\",\"png\":\"" + png + "\",\"color\":\"" + color + "\"}"; }
+        static string SkTx(string text, int size, string color, string align = "MiddleLeft", bool bold = true) { return Tx(text, size, color, align, bold ? "robotocondensed-bold.ttf" : "robotocondensed-regular.ttf"); }
+
         void FillSkills(BasePlayer p, View v)
         {
             var d = D(p); if (d.LastTree == "") d.LastTree = TreeForJob(d.Job);
             var t = trees.FirstOrDefault(x => x.Id == d.LastTree) ?? trees[0];
-            var rows = new Dictionary<string, string[]> { ["quarry"] = new[] { "0r2088", "jq0cwn", "hfkern", "f2i3ii" }, ["lifer"] = new[] { "goqiso", "868x9a", "cmye4w", "avfymb" }, ["yard"] = new[] { "n1zfxw", "5crdub", "70j9bv", "r0dtqa" },
-                ["wheelman"] = new[] { "28jine", "x66t5d", "lyazgx", "24q38t" }, ["shop"] = new[] { "kein99", "dlglsw", "fdcbp0", "r1we4y" }, ["crew"] = new[] { "b57a81", "e4yrkf", "dcixs7", "s6yaz3" },
-                ["breakout"] = new[] { "2nrxos", "1py5qo", "06ybc9", "32p2ml" }, ["cellblock"] = new[] { "nrnha1", "wrme59", "e5xweg", "86711t" }, ["contraband"] = new[] { "nc434w", "ntpnw6", "m8q8n6", "5oifkc" } };
-            var lvl = LevelInfo(p.userID).Level;
-            foreach (var kv in rows)
+            var lvl = LevelInfo(p.userID).Level; var free = FreePoints(p.userID); var o = v.Raw;
+            const string S = "bcp.prof_skills.sk", R = S + ".r";
+            o.Add(E(S, "bcp.prof_skills.frame", Img("0 0 0 0") + "," + Rt(16, 108, 917, 548)));
+
+            // ---- tree list
+            var list = trees.Where(x => x.Enabled).ToList();
+            float rh = Math.Min(42f, 382f / Math.Max(1, list.Count));
+            for (int i = 0; i < list.Count; i++)
             {
-                var tr = trees.FirstOrDefault(x => x.Id == kv.Key); if (tr == null) { v.Hidden(kv.Value[0]); continue; }
+                var tr = list[i]; bool on = tr == t, locked = lvl < tr.OpenLevel; var spent = TreeSpent(d, tr); float y = i * rh, h = rh - 4; var n = S + ".t" + i;
                 int marks; d.Parole.TryGetValue(tr.Id, out marks);
-                v.Color(kv.Value[0], tr == t ? "1 0.478 0.102 0.25" : "1 1 1 0.04").Text(kv.Value[1], Up(tr.Name)).Text(kv.Value[2], tr.Kind + (marks > 0 ? "  -  " + marks + " parole" : ""));
-                v.Text(kv.Value[3], lvl < tr.OpenLevel ? "Lvl " + tr.OpenLevel : TreeSpent(d, tr) + "/" + tr.MaxPoints);
+                o.Add(E(n, S, Bt("bcp.c rap tree " + tr.Id, on ? "0.2 0.149 0.11 1" : "1 1 1 0.035") + "," + Rt(0, y, 220, y + h)));
+                if (on) o.Add(E(n + ".a", n, Img(SkAcc + " 1") + "," + Rt(0, 0, 3, h)));
+                var ic = SkIcon(tr.Icon, locked ? "1 1 1 0.25" : "1 1 1 0.95"); if (ic != null) o.Add(E(n + ".i", n, ic + "," + Rt(10, h / 2 - 12, 34, h / 2 + 12)));
+                o.Add(E(n + ".n", n, SkTx(Up(tr.Name), 11, locked ? SkDim : on ? SkAcc + " 1" : SkText) + "," + Rt(42, h / 2 - 15, 150, h / 2)));
+                o.Add(E(n + ".k", n, SkTx(tr.Kind + (marks > 0 ? "  -  " + marks + " parole" : ""), 9, SkDim, "MiddleLeft", false) + "," + Rt(42, h / 2, 150, h / 2 + 13)));
+                o.Add(E(n + ".p", n, SkTx(locked ? "LVL " + tr.OpenLevel : spent + "/" + tr.MaxPoints, 10, locked ? SkDim : SkText, "MiddleRight") + "," + Rt(150, h / 2 - 15, 210, h / 2 - 1)));
+                if (!locked)
+                {
+                    o.Add(E(n + ".bt", n, Img("1 1 1 0.08") + "," + Rt(160, h / 2 + 4, 210, h / 2 + 7)));
+                    var fr = Mathf.Clamp01((float)spent / Math.Max(1, tr.MaxPoints));
+                    if (fr > 0) o.Add(E(n + ".bf", n, Img((fr >= 1 ? SkGood : SkAcc) + " 1") + "," + Rt(160, h / 2 + 4, 160 + 50 * fr, h / 2 + 7)));
+                }
             }
-            var free = FreePoints(p.userID);
-            v.Text("e0oj5b", free).Text("xntm3l", PointsSpent(d) + " / " + PointsTotal(d) + " spent");
-            v.Text("7pigej", Up(t.Name)).Text("8jsb4z", t.Kind + "  -  " + t.Crew.ToLowerInvariant()).Text("3m6xir", TreeSpent(d, t) + " / " + t.MaxPoints);
-            var t1 = new[] { "kptms1", "7hxh40", "awtu46", "qjwb23", "ypi7tv", "yacoaq" }; var t2 = new[] { "6iwz1k", "0h8lcs", "7mzlv8", "0e6cz5", "rrg3ub" };
-            var names = new Dictionary<string, string[]> { ["kptms1"] = new[] { "jzdpsx", "6xu5hg", "" }, ["7hxh40"] = new[] { "a5grzf", "bzhghh", "r6a5a3" }, ["awtu46"] = new[] { "1nvcr4", "iyvkav", "" }, ["qjwb23"] = new[] { "j542ap", "sm7jsa", "8htefs" },
-                ["ypi7tv"] = new[] { "sffd22", "zabmhi", "" }, ["yacoaq"] = new[] { "b3qozf", "gcg93q", "j20m5g" }, ["6iwz1k"] = new[] { "mnb8aj", "9a7gog", "5nyecj" }, ["0h8lcs"] = new[] { "fe11vq", "2o1vtx", "" },
-                ["7mzlv8"] = new[] { "f7qwv0", "ugsmh7", "zdp4j5" }, ["0e6cz5"] = new[] { "coyfog", "f8ubm0", "" }, ["rrg3ub"] = new[] { "al7of0", "pp46cz", "5t0r9k" }, ["gay4tr"] = new[] { "vz1xmm", "kcuybi", "" } };
-            Action<string, RapSkill> slot = (root, s) =>
-            {
-                var n = names[root];
-                if (s == null) { v.Hidden(root); return; }
-                int r; d.Ranks.TryGetValue(s.Id, out r); int cost; var block = LearnBlock(p, s, out cost);
-                v.Text(n[0], Up(s.Name) + "  " + r + "/" + s.Ranks.Count).TextColor(n[0], r >= s.Ranks.Count ? CGreen : r > 0 ? COrange : CWhite);
-                var fx = r > 0 ? FxText(s, s.Ranks[r - 1].Value) : FxText(s, s.Ranks[0].Value);
-                v.Text(n[1], block == null ? fx + "  -  " + cost + " pt" : block == "Maxed" ? fx + "  -  MAX" : block).TextColor(n[1], block == null ? CGreen : block == "Maxed" ? CWhite : CGrey);
-                v.Button(root, "", "bcp.c rap learn " + s.Id);
-                if (n[2] != "") { if (block == null) v.Command(n[2], "bcp.c rap learn " + s.Id); else v.Hidden(n[2]); }
-            };
-            for (int i = 0; i < 6; i++) slot(t1[i], t.Skills.FirstOrDefault(s => s.Tier == 1 && s.Col == i));
-            for (int i = 0; i < 5; i++) slot(t2[i], t.Skills.FirstOrDefault(s => s.Tier == 2 && s.Col == i + 1));
-            var cap = t.Skills.FirstOrDefault(s => s.Tier >= 3); slot("gay4tr", cap);
-            v.Text("x6mdqc", "CAPSTONE  -  NEEDS LEVEL " + (cap != null ? cap.Ranks[0].MinLevel : 40));
+            // ---- points box
+            o.Add(E(S + ".pt", S, Img("0.11 0.113 0.117 1") + "," + Rt(0, 388, 220, 440)));
+            o.Add(E(S + ".pt.a", S + ".pt", Img((free > 0 ? SkAcc : "1 1 1") + (free > 0 ? " 1" : " 0.1")) + "," + Rt(0, 0, 3, 52)));
+            o.Add(E(S + ".pt.n", S + ".pt", SkTx(free.ToString(), 28, free > 0 ? SkAcc + " 1" : SkDim, "MiddleCenter") + "," + Rt(6, 4, 66, 48)));
+            o.Add(E(S + ".pt.l", S + ".pt", SkTx(free == 1 ? "POINT TO SPEND" : "POINTS TO SPEND", 11, SkText) + "," + Rt(70, 9, 216, 26)));
+            o.Add(E(S + ".pt.s", S + ".pt", SkTx(free > 0 ? "Level " + lvl + "  -  " + PointsSpent(d) + " of " + PointsTotal(d) + " spent" : "Level up to earn more", 9, SkDim, "MiddleLeft", false) + "," + Rt(70, 26, 216, 42)));
+
+            // ---- tree panel
+            o.Add(E(R, S, SkPng(SkPanelPng, "0.122 0.125 0.129 1") + "," + Rt(232, 0, 901, 440)));
+            var tSpent = TreeSpent(d, t);
+            o.Add(E(R + ".ib", R, Img(SkAcc + " 0.16") + "," + Rt(14, 10, 50, 46)));
+            var tic = SkIcon(t.Icon, "1 1 1 1"); if (tic != null) o.Add(E(R + ".ic", R + ".ib", tic + "," + Rt(4, 4, 32, 32)));
+            o.Add(E(R + ".tt", R, SkTx(Up(t.Name), 18, SkText) + "," + Rt(60, 8, 360, 30)));
+            o.Add(E(R + ".ts", R, SkTx(t.Kind + "  -  " + t.Crew.ToLowerInvariant() + (lvl < t.OpenLevel ? "  -  opens at level " + t.OpenLevel : ""), 10, SkDim, "MiddleLeft", false) + "," + Rt(60, 29, 360, 46)));
+            o.Add(E(R + ".tp", R, SkTx(tSpent + " / " + t.MaxPoints + "  IN TREE", 10, SkText, "MiddleRight") + "," + Rt(370, 12, 520, 28)));
+            o.Add(E(R + ".tb", R, Img("1 1 1 0.08") + "," + Rt(390, 33, 520, 37)));
+            var tf = Mathf.Clamp01((float)tSpent / Math.Max(1, t.MaxPoints)); if (tf > 0) o.Add(E(R + ".tf", R, Img((tf >= 1 ? SkGood : SkAcc) + " 1") + "," + Rt(390, 33, 390 + 130 * tf, 37)));
+            Button(o, R + ".cs", R, 534, 13, 655, 43, "bcp.c rap paroleask " + t.Id + " " + (t.Parole.Count > 0 ? t.Parole[0].Id.Split('.').Last() : ""), "1 1 1 0.06", "RESET / PAROLE", 10, SkText);
+            o.Add(E(R + ".dv", R, Img("1 1 1 0.06") + "," + Rt(14, 56, 655, 57)));
+
             var tag = t.Skills.Select(s => s.Profession).FirstOrDefault(x => x != "");
-            v.Text("z2vdws", tag != null ? Up(tag) + " BONUS" : "NO JOB BONUS").Text("ezdq8o", tag != null ? tag + " skills here cost 1 point less\nper rank and work 50% better." : "No job is tagged in this tree.");
-            v.Command("c1b1g8", "bcp.c rap paroleask " + t.Id + " " + (t.Parole.Count > 0 ? t.Parole[0].Id.Split('.').Last() : ""));
+            bool myJob = tag != null && string.Equals(tag, d.Job, StringComparison.OrdinalIgnoreCase);
+            o.Add(E(R + ".l1", R, SkTx("TIER I", 10, SkDim) + "," + Rt(14, 62, 200, 76)));
+            if (tag != null) o.Add(E(R + ".jb", R, SkTx((myJob ? "YOUR JOB: " : "") + Up(tag) + " skills cost 1 less and work 50% better", 9, myJob ? SkAcc + " 1" : SkDim, "MiddleRight", myJob) + "," + Rt(200, 62, 655, 76)));
+            o.Add(E(R + ".l2", R, SkTx("TIER II  -  needs a tier I skill", 10, SkDim) + "," + Rt(14, 172, 400, 186)));
+            var cap = t.Skills.FirstOrDefault(s => s.Tier >= 3);
+            if (cap != null) o.Add(E(R + ".l3", R, SkTx("CAPSTONE  -  level " + cap.Ranks[0].MinLevel, 10, SkDim) + "," + Rt(14, 284, 221, 298)));
+
+            // selected skill: kept while it belongs to this tree, else the first one you can learn
+            string sel; skillSel.TryGetValue(p.userID, out sel);
+            RapSkill selS; if (sel == null || !skillById.TryGetValue(sel, out selS) || treeOfSkill[selS.Id] != t)
+            { int c0; selS = t.Skills.FirstOrDefault(s => LearnBlock(p, s, out c0) == null) ?? t.Skills.FirstOrDefault(); }
+
+            Action<string, RapSkill, float, float, float, float> card = (n, s, x0, y0, w, h) =>
+            {
+                int r; d.Ranks.TryGetValue(s.Id, out r); int cost; var block = LearnBlock(p, s, out cost);
+                bool maxed = r >= s.Ranks.Count, can = block == null, isSel = s == selS;
+                bool locked = !maxed && !can && !NeedPts(block) && block != "Tree is full" && r == 0;
+                if (isSel) o.Add(E(n + ".ring", R, SkPng(SkCardPng, SkAcc + " 0.95") + "," + Rt(x0 - 2, y0 - 2, x0 + w + 2, y0 + h + 2)));
+                o.Add(E(n, R, SkPng(SkCardPng, isSel ? "0.2 0.165 0.137 1" : locked ? "0.106 0.11 0.114 1" : "0.165 0.169 0.173 1") + "," + Rt(x0, y0, x0 + w, y0 + h)));
+                if (maxed || r > 0) o.Add(E(n + ".top", n, Img((maxed ? SkGood : SkAcc) + " 0.9") + "," + Rt(8, 0, w - 8, 2)));
+                var ic = SkIcon(s.Icon, locked ? "1 1 1 0.22" : "1 1 1 1"); if (ic != null) o.Add(E(n + ".i", n, ic + "," + Rt(8, 8, 40, 40)));
+                o.Add(E(n + ".r", n, SkTx(r + "/" + s.Ranks.Count, 10, maxed ? SkGood + " 1" : r > 0 ? SkAcc + " 1" : SkDim, "MiddleRight") + "," + Rt(44, 8, can ? w - 34 : w - 8, 26)));
+                o.Add(E(n + ".n", n, SkTx(Up(s.Name), 10, locked ? SkDim : SkText) + "," + Rt(8, h - 46, w - 4, h - 32)));
+                var line = locked ? block : maxed ? FxText(s, s.Ranks[r - 1].Value) + "  MAX" : r > 0 ? FxText(s, s.Ranks[r - 1].Value) : FxText(s, s.Ranks[0].Value);
+                o.Add(E(n + ".e", n, SkTx(line, 9, locked ? SkWarn : r > 0 ? SkGood + " 1" : SkDim, "MiddleLeft", false) + "," + Rt(8, h - 32, w - 4, h - 18)));
+                int k = s.Ranks.Count; float pw = (w - 16 - (k - 1) * 3f) / Math.Max(1, k);
+                for (int j = 0; j < k; j++) o.Add(E(n + ".p" + j, n, Img(j < r ? (maxed ? SkGood : SkAcc) + " 1" : "1 1 1 0.1") + "," + Rt(8 + j * (pw + 3), h - 11, 8 + j * (pw + 3) + pw, h - 7)));
+                o.Add(E(n + ".b", n, Bt("bcp.c rap pick " + s.Id, "0 0 0 0") + "," + Rt(0, 0, w, h)));
+                if (can) Button(o, n + ".q", n, w - 28, 7, w - 8, 27, "bcp.c rap learn " + s.Id, SkAcc + " 1", "+", 14, SkDark);
+            };
+            const float CW = 100, GAP = 9, X0 = 14;
+            foreach (var s in t.Skills.Where(s => s.Tier == 1 && s.Col >= 0 && s.Col < 6)) card(R + ".a" + s.Col, s, X0 + s.Col * (CW + GAP), 80, CW, 86);
+            foreach (var s in t.Skills.Where(s => s.Tier == 2 && s.Col >= 0 && s.Col < 6)) card(R + ".b" + s.Col, s, X0 + s.Col * (CW + GAP), 190, CW, 86);
+            if (cap != null) card(R + ".c", cap, X0, 302, 2 * CW + GAP, 124);
+
+            // ---- detail card for the picked skill
+            const float DX = X0 + 2 * (CW + GAP), DY = 284; const string DN = R + ".d";
+            o.Add(E(DN, R, Img("0.098 0.1 0.106 1") + "," + Rt(DX, DY, 655, 428)));
+            if (selS == null) { o.Add(E(DN + ".e", DN, SkTx("No skills in this tree yet.", 11, SkDim, "MiddleCenter") + "," + Full())); return; }
+            {
+                var s = selS; int r; d.Ranks.TryGetValue(s.Id, out r); int cost; var block = LearnBlock(p, s, out cost); bool maxed = r >= s.Ranks.Count;
+                float W = 655 - DX;
+                var ic = SkIcon(s.Icon, "1 1 1 1"); if (ic != null) o.Add(E(DN + ".i", DN, ic + "," + Rt(12, 12, 56, 56)));
+                o.Add(E(DN + ".n", DN, SkTx(Up(s.Name), 15, SkText) + "," + Rt(66, 10, W - 130, 32)));
+                o.Add(E(DN + ".r", DN, SkTx(maxed ? "MAXED  -  " + r + " / " + s.Ranks.Count : "RANK " + r + " / " + s.Ranks.Count, 10, maxed ? SkGood + " 1" : SkAcc + " 1") + "," + Rt(66, 32, W - 130, 46)));
+                if (s.Profession != "") o.Add(E(DN + ".j", DN, SkTx(Up(s.Profession) + " SKILL", 9, string.Equals(s.Profession, d.Job, StringComparison.OrdinalIgnoreCase) ? SkAcc + " 1" : SkDim, "MiddleRight") + "," + Rt(W - 130, 12, W - 12, 26)));
+                o.Add(E(DN + ".ds", DN, SkTx(s.Description, 10, SkText, "UpperLeft", false) + "," + Rt(12, 62, W - 12, 92)));
+                o.Add(E(DN + ".nw", DN, SkTx(r > 0 ? "NOW   " + FxText(s, s.Ranks[r - 1].Value) : "NOW   nothing yet", 10, r > 0 ? SkGood + " 1" : SkDim) + "," + Rt(12, 92, W / 2, 108)));
+                if (!maxed) o.Add(E(DN + ".nx", DN, SkTx("NEXT   " + FxText(s, s.Ranks[r].Value), 10, SkAcc + " 1") + "," + Rt(W / 2, 92, W - 12, 108)));
+                string status = maxed ? "All ranks learned." : block == null ? "Costs " + cost + " point" + (cost == 1 ? "" : "s") + "  -  you have " + free : block + ".";
+                o.Add(E(DN + ".st", DN, SkTx(status, 10, block == null || maxed ? SkDim : SkWarn, "MiddleLeft", false) + "," + Rt(12, 114, W - 150, 136)));
+                if (block == null) Button(o, DN + ".go", DN, W - 140, 112, W - 12, 138, "bcp.c rap learn " + s.Id, SkAcc + " 1", "LEARN RANK " + (r + 1), 11, SkDark);
+                else o.Add(E(DN + ".no", DN, Img("1 1 1 0.05") + "," + Rt(W - 140, 112, W - 12, 138)));
+                if (block != null) o.Add(E(DN + ".no.t", DN + ".no", SkTx(maxed ? "MAXED" : NeedPts(block) ? "NO POINTS" : "LOCKED", 11, SkDim, "MiddleCenter") + "," + Full()));
+            }
         }
+        static bool NeedPts(string block) { return block != null && block.StartsWith("Needs ") && block.Contains(" point"); }
 
         // ---------- parole and clean slate
         readonly Dictionary<ulong, string> paroleSel = new Dictionary<ulong, string>();

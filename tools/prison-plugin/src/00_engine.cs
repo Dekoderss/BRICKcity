@@ -23,6 +23,8 @@
             // move a part by dx, dy pixels (y up)
             public View Move(string id, float dx, float dy = 0) { if (id != null) M[id] = new Vector2(dx, dy); return this; }
             public readonly List<string[]> Extra = new List<string[]>();
+            // whole CUI elements (JSON) drawn after the exported parts, for bodies built in code
+            public readonly List<string> Raw = new List<string>();
             // a text drawn on top of a part (parent id, text, colour, font size)
             public View Label(string parentId, string text, string color = "1 1 1 0.9", int size = 12) { if (parentId != null) Extra.Add(new[] { parentId, text ?? "", color, size.ToString() }); return this; }
             // a clickable button inside a part: full size when no offsets are given (an invisible click area), else at offsets from the part's top-left
@@ -175,6 +177,7 @@
                   .Append(",\"font\":\"robotocondensed-bold.ttf\",\"align\":\"MiddleCenter\",\"color\":\"").Append(x[2])
                   .Append("\"},{\"type\":\"RectTransform\",\"anchormin\":\"0 0\",\"anchormax\":\"1 1\",\"offsetmin\":\"0 0\",\"offsetmax\":\"0 0\"}]}");
             }
+            foreach (var r in v.Raw) sb.Append(',').Append(r);
             sb.Append(']');
             var json = PngRx.Replace(sb.ToString(), x => PngId(x.Groups[1].Value));
             if (json.IndexOf("__ITEM_", StringComparison.Ordinal) >= 0)
