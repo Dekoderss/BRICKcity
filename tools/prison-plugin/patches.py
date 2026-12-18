@@ -169,7 +169,8 @@ def aps_admin(els):
     # the door list, its tabs and pager are drawn in code (FillApsAdmin in 21_apsadmin.cs): scroll list, one FILTER button,
     # SELECT / DELETE / RELOAD / ACTIONS. Five stat cards make room for a sixth (rent since wipe), calm /bca colours.
     P2 = els[0]['name'] + '.'; gone = set(); out = []
-    drop = ('tab_', 'table_header_', 'row_', 'table_footer_', 'prev_page_', 'next_page_', 'subtitle_')
+    drop = ('tab_', 'table_header_', 'row_', 'table_footer_', 'prev_page_', 'next_page_', 'subtitle_',
+            'hazard_stripe_', 'tag_', 'close_')   # header clutter; the close X is now the code-drawn BACK TO BCA button
     for e in els:
         n = e['name'][len(P2):]
         head_text = e['parent'] == P2 + 'frame' and n.startswith('text_') and rt(e)['offsetmin'].endswith('-188')
@@ -178,9 +179,13 @@ def aps_admin(els):
         out.append(e)
     stats = [e for e in out if e['parent'] == P2 + 'frame' and e['name'][len(P2):].startswith('stat_')]
     for i, e in enumerate(stats):
-        r = rt(e); x = 16 + i * 163; r['offsetmin'], r['offsetmax'] = fmt(x, -125.33), fmt(x + 153, -66.67)
+        r = rt(e); x = 16 + i * 163; r['offsetmin'], r['offsetmax'] = fmt(x, -100), fmt(x + 153, -58)   # shorter, closer to the title
         for c in out:
-            if c['parent'] == e['name'] and comp(c, 'UnityEngine.UI.Text'): rt(c)['offsetmax'] = fmt(145, xy(rt(c)['offsetmax'])[1])
+            if c['parent'] != e['name']: continue
+            cn, cr = c['name'][len(P2):], rt(c); x0, x1 = xy(cr['offsetmin'])[0], xy(cr['offsetmax'])[0]
+            y0, y1 = (-17, -5) if cn.startswith('text_') else (-39, -15) if cn.startswith('value_') else (-37, -5) if cn.startswith('badge_') else (-29, -13)
+            if comp(c, 'UnityEngine.UI.Text'): x1 = 145
+            cr['offsetmin'], cr['offsetmax'] = fmt(x0, y0), fmt(x1, y1)
     for e in out:
         if e['name'] == P2 + 'title_v2xzy2': rt(e)['offsetmin'], rt(e)['offsetmax'] = '58.67 -34.67', '866.67 -13.33'   # no subtitle: centre the title
         for c in e['components']:
@@ -189,7 +194,28 @@ def aps_admin(els):
             rgb, a = c['color'].rsplit(' ', 1); c['color'] = HUD_MAP.get(rgb, rgb) + ' ' + a
             for k in ('normalColor', 'highlightedColor', 'pressedColor', 'selectedColor'):
                 if k in c: rgb, a = c[k].rsplit(' ', 1); c[k] = HUD_MAP.get(rgb, rgb) + ' ' + a
-    return out
+    # right card 1 sits under the EDIT / LAYOUT / RULES / CITY tabs
+    for e in out:
+        if e['name'] == P2 + 'card_jxaadd': rt(e)['offsetmin'], rt(e)['offsetmax'] = '736 -393.33', '984 -140'
+    # rounded buttons: two rounded-square caps + a plain middle under a see-through button (like AaBtn in 21_apsadmin.cs)
+    ACC, BG, TXT = '0.808 0.376 0.208 1', '0.18 0.169 0.157 1', '0.925 0.914 0.886 1'
+    res = []
+    for e in out:
+        n = e['name'][len(P2):]
+        if e['parent'] != P2 + 'frame' and n.startswith(('create_apartment_', 'add_door_', 'reload_files_', 'npc_homes_')) and e['name'].count('.') == 2 and comp(e, 'UnityEngine.UI.Button'):
+            col = ACC if n.startswith('create_') else BG
+            (x0, y0), (x1, y1) = xy(rt(e)['offsetmin']), xy(rt(e)['offsetmax']); h = y1 - y0
+            def piece(k, a, b, png):
+                c = {'type': 'UnityEngine.UI.RawImage', 'color': col}
+                if png: c['png'] = '__PNG_shape-5a5z5eit7lv4.png__'
+                res.append({'name': e['name'] + '_r' + k, 'parent': e['parent'], 'components': [c, {'type': 'RectTransform', 'anchormin': '0 1', 'anchormax': '0 1', 'offsetmin': fmt(a, y0), 'offsetmax': fmt(b, y1)}]})
+            piece('l', x0, x0 + h, True); piece('r', x1 - h, x1, True); piece('m', x0 + h / 2, x1 - h / 2, False)
+            b = comp(e, 'UnityEngine.UI.Button'); b['normalColor'] = b['selectedColor'] = '0 0 0 0'; b['highlightedColor'] = b['pressedColor'] = '1 1 1 0.08'
+        if n.startswith('add_door_') and e['name'].count('.') == 3:   # ADD DOOR goes neutral: light text and icon
+            for c in e['components']:
+                if 'color' in c and c['type'] != 'RectTransform': c['color'] = TXT
+        res.append(e)
+    return res
 
 def apply(menu_id, els):
     if menu_id == 'aps_admin': return aps_admin(els)

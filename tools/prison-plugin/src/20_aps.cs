@@ -21,11 +21,13 @@
             public List<string> Log = new List<string>(); public Dictionary<string, ulong> Shell = new Dictionary<string, ulong>();
             public uint BuildingId; public ulong Gate; public List<ulong> ExitGates = new List<ulong>(); public List<BPiece> Pieces = new List<BPiece>();
             public List<ulong> Extras = new List<ulong>(); public int SkyV;   // SkyV 2 = built in the new corners
+            public string Design = "", Profile = ""; public bool Venue, Staging, WithInterior;   // 23_venues.cs: a public door's own room, or an admin's design room
         }
         class Locker { public ulong Owner; public long Until; public string From = ""; public List<string> Items = new List<string>(); }
         partial class ApsFile { public int NextDoor = 1, NextApt = 1; public Dictionary<int, AptDoor> Doors = new Dictionary<int, AptDoor>(); public Dictionary<int, Apt> Apts = new Dictionary<int, Apt>(); public List<Locker> Lockers = new List<Locker>(); public string TakenDay = ""; public long TakenToday; }
         ApsFile apsData;
-        class Design { public string Name = "", Size = "small", Kind = "D"; public bool Shown = true; public string WallGrade = "stone", FloorGrade = "stone"; public List<BPiece> Plan = new List<BPiece>(); }
+        class Design { public string Name = "", Size = "small", Kind = "D"; public bool Shown = true; public string WallGrade = "stone", FloorGrade = "stone"; public List<BPiece> Plan = new List<BPiece>(); public List<DThing> Interior = new List<DThing>(); }
+        class DThing { public string Prefab = ""; public float X, Y, Z, Yaw; public ulong Skin; }   // furniture of a design, relative to the room origin
         readonly List<Design> designs = new List<Design>();
 
         static readonly string[] SizeOrder = { "small", "medium", "large" };
@@ -42,7 +44,8 @@
             if (owner != null && permission.UserHasPermission(owner.UserIDString, PermBypassRent)) return 0;
             int r = a.Size == DefaultSize(d.Type) ? DoorRent(d) : SizeRent(a.Size);
             if (!vip) r += a.Exits * cfg.ExitRentPerDay;
-            var disc = (vip ? cfg.VipDiscountPct : 0) + (int)Effect(a.Owner, "rent.discount");
+            r = r * cfg.RentScalePct / 100;
+            var disc = (vip ? cfg.VipDiscountPct : 0) + (int)Effect(a.Owner, "rent.discount") + (Happy() ? cfg.HappyPct : 0);
             return Math.Max(0, r * (100 - Mathf.Clamp(disc, 0, 90)) / 100);
         }
         AptDoor DoorOf(Apt a) { AptDoor d; return a != null && apsData.Doors.TryGetValue(a.Door, out d) ? d : new AptDoor { Label = "?" }; }
@@ -119,6 +122,7 @@
             // sky rooms survive restarts as saved entities: re-register them, rebuild missing ones
             foreach (var a in apsData.Apts.Values.ToList())
             {
+                if (a.Staging) { ClearRoom(a, false); RemoveAutoZones(a); apsData.Apts.Remove(a.Id); continue; }   // a design room left by a restart
                 if (a.Gate != 0) gateByNet[a.Gate] = a.Id;
                 foreach (var g in a.ExitGates) gateByNet[g] = a.Id;
                 foreach (var n in a.Shell.Values) protectedNet.Add(n);
@@ -186,7 +190,7 @@
         List<ShellPart> ShellParts(Apt a)
         {
             var parts = new List<ShellPart>(); var o = Origin(a); int n = SizeW(a.Size), h = SizeFloors(a.Size);
-            var des = designs.FirstOrDefault(x => x.Size == a.Size && x.Shown) ?? new Design();
+            var des = DesignOf(a) ?? designs.FirstOrDefault(x => x.Size == a.Size && x.Shown) ?? new Design();
             string wg = des.WallGrade, fg = des.FloorGrade; int gateX = n / 2;
             for (int x = 0; x < n; x++) for (int z = 0; z < n; z++)
             {
@@ -253,7 +257,7 @@
             foreach (var kv in a.Shell.Where(x => x.Key.StartsWith("exit"))) { a.ExitGates.Add(kv.Value); gateByNet[kv.Value] = a.Id; }
             buildRoutines.Remove(a.Id);
             AutoZonesFor(a);
-            if (moveIn != null && moveIn.IsConnected && !moveIn.IsDead()) { Teleport(moveIn, InsideSpot(a)); Msg(moveIn, "Welcome home: " + DoorOf(a).Label + ". The gate takes you back to the street. /myapt manages it."); }
+            if (moveIn != null && moveIn.IsConnected && !moveIn.IsDead()) { Teleport(moveIn, InsideSpot(a)); if (a.Staging) Msg(moveIn, "Design room ready."); else Msg(moveIn, "Welcome home: " + DoorOf(a).Label + ". The gate takes you back to the street. /myapt manages it."); }
         }
         BaseEntity SpawnBlock(string prefab, Vector3 pos, Quaternion rot, uint buildingId, BuildingGrade.Enum grade)
         {
@@ -356,19 +360,19 @@
         {
             int shown; promptDoor.TryGetValue(p.userID, out shown);
             AptDoor near = null; var pos = p.transform.position;
-            foreach (var d in apsData.Doors.Values) if (d.Cat == "apartment" && d.Enabled && !d.NpcHome && (d.Pos - pos).sqrMagnitude < 16f) { near = d; break; }
+            foreach (var d in apsData.Doors.Values) if (d.Cat == "apartment" && d.Enabled && !d.NpcHome && RB(d, "prompt") && (d.Pos - pos).sqrMagnitude < 16f) { near = d; break; }
             AptDoor look = null;
             if (near != null && !AnyMenu(p))
             {
                 var e = LookAt(p, 3.5f) as global::Door; int id;
-                if (e != null && e.net != null && doorByNet.TryGetValue(e.net.ID.Value, out id) && apsData.Doors.ContainsKey(id) && apsData.Doors[id].Apt == 0 && apsData.Doors[id].Enabled && !apsData.Doors[id].NpcHome) look = apsData.Doors[id];
+                if (e != null && e.net != null && doorByNet.TryGetValue(e.net.ID.Value, out id) && apsData.Doors.ContainsKey(id) && apsData.Doors[id].Apt == 0 && apsData.Doors[id].Enabled && !apsData.Doors[id].NpcHome && RB(apsData.Doors[id], "prompt")) look = apsData.Doors[id];
             }
             if (look != null && shown != look.Id) { promptDoor[p.userID] = look.Id; AV(p).Door = look.Id; Open(p, "aps_prompt"); }
             else if (look == null && shown != 0) { promptDoor.Remove(p.userID); Close(p, "aps_prompt"); }
         }
         bool ApsUse(BasePlayer p)
         {
-            int id; if (!promptDoor.TryGetValue(p.userID, out id)) return false;
+            int id; if (!promptDoor.TryGetValue(p.userID, out id)) return AaTryEnter(p) || AaTryPick(p);
             AV(p).Door = id; promptDoor.Remove(p.userID); Close(p, "aps_prompt"); Open(p, "aps_rent"); return true;
         }
 
@@ -388,13 +392,14 @@
             var now = Now();
             foreach (var a in apsData.Apts.Values.ToList())
             {
+                if (cfg.RentFreeze) { if (a.Overdue > 0) a.Overdue += 60; else a.PaidUntil += 60; continue; }   // CITY tab: time stands still
                 if (a.PaidUntil < now && a.Overdue == 0)
                 {
                     a.Overdue = now; a.Late++; AptLog(a, "Rent ran out");
                     var p = BasePlayer.FindByID(a.Owner); if (p != null) { Msg(p, "Your rent ran out. Pay within " + cfg.GraceHours + " h or you are evicted."); Popup(p, "aps_evict_warning", 10f); a.LastWarn = 0; }
                     Log("aps", DoorOf(a).Label + " rent overdue (" + a.OwnerName + ")");
                 }
-                if (a.Overdue > 0 && now - a.Overdue > cfg.GraceHours * 3600L) Evict(a, "rent not paid");
+                if (cfg.AutoEvict && a.Overdue > 0 && now - a.Overdue > cfg.GraceHours * 3600L) Evict(a, "rent not paid");
             }
             foreach (var d in apsData.Doors.Values) if (d.ReservedFor != 0 && d.ReservedUntil < now) { d.ReservedFor = 0; NextInLine(d); }
             apsData.Lockers.RemoveAll(l => l.Until < now);
@@ -431,6 +436,7 @@
             switch (Arg(a, 0))
             {
                 case "": v.Page = 0; Open(p, "aps_browse"); return;
+                case "design": if (IsAdmin(p)) VenueDesignCmd(p, Arg(a, 1)); else Msg(p, "Admins only."); return;
                 case "filter": v.Filter = Arg(a, 1, "all"); v.Page = 0; Refresh(p, "aps_browse"); return;
                 case "search": v.Search = Rest(a, 1); v.Page = 0; Refresh(p, "aps_browse"); return;
                 case "page": v.Page += Arg(a, 1) == "prev" ? -1 : 1; Refresh(p, "aps_browse"); return;
@@ -473,20 +479,21 @@
             {
                 case "pay":
                 {
-                    int rent = RentFor(me, p); long max = Now() + cfg.MaxDaysAhead * 86400L; long from = Math.Max(me.PaidUntil, Now());
+                    int rent = RentFor(me, p); long max = Now() + cfg.MaxDaysAhead * 86400L; long from = me.Overdue > 0 ? me.PaidUntil : Math.Max(me.PaidUntil, Now());   // late days are paid too, not forgiven
                     int days = Arg(a, 1) == "max" ? (int)((max - from) / 86400) : ArgInt(a, 1, 1);
                     days = Math.Min(days, (int)((max - from) / 86400));
                     if (days <= 0) { Msg(p, "You can pay at most " + cfg.MaxDaysAhead + " days ahead."); return; }
                     if (!TakeCash(p, (long)rent * days, "rent")) { Msg(p, "Not enough cash: " + days + " day(s) cost " + Money((long)rent * days) + "."); return; }
-                    me.PaidUntil = from + days * 86400L; me.Overdue = 0; me.TotalPaid += (long)rent * days; RentPaid(p.userID, p.displayName, (long)rent * days);
+                    me.PaidUntil = from + days * 86400L; if (me.PaidUntil > Now()) me.Overdue = 0; me.TotalPaid += (long)rent * days; RentPaid(p.userID, p.displayName, (long)rent * days);
                     AptLog(me, "Paid rent  +" + days + " day" + (days > 1 ? "s" : "") + "|-" + Money((long)rent * days));
-                    Msg(p, "Paid " + days + " day(s). Rent runs until " + Date(me.PaidUntil) + ".");
+                    Msg(p, me.Overdue > 0 ? "Paid " + days + " day(s), but you are still behind until " + Date(me.PaidUntil) + ". Pay more to stop the eviction." : "Paid " + days + " day(s). Rent runs until " + Date(me.PaidUntil) + ".");
                     Close(p, "aps_evict_warning"); Refresh(p, "aps_mine"); return;
                 }
                 case "home":
                 {
                     var door = DoorOf(me);
                     if (D(p).Stars >= 2) { Msg(p, "Not with the guards after you."); return; }
+                    if (IsJailed(p.userID)) { Msg(p, "Not from a jail cell."); return; }
                     if (InCombat(p)) { Msg(p, "You're in a fight. Not now."); return; }
                     if (!IsVip(p) && Dist(p.transform.position, door.Pos) > 10f) { MarkerShow(p, door.Pos, "goal", 300f); Msg(p, "Your door is marked (" + (int)Dist(p.transform.position, door.Pos) + " m). Walk there and open it. VIPs can go home from anywhere."); CloseTop(p); return; }
                     CloseTop(p); Teleport(p, InsideSpot(me)); return;
@@ -520,6 +527,10 @@
                     if (!RB(DoorOf(me), "upgrades")) { Msg(p, "This building doesn't allow layout changes."); return; }
                     var door = DoorOf(me);
                     if (to == "large" && door.Type != "vip" && !IsVip(p)) { Msg(p, "The penthouse layout is for VIP doors or VIP players."); return; }
+                    // a bigger layout costs the rent difference for the days already paid (a smaller one refunds nothing)
+                    var oldR = RentFor(me, p); var keep = me.Size; me.Size = to; var newR = RentFor(me, p); me.Size = keep;
+                    long extra = (long)(newR - oldR) * Math.Max(0, me.PaidUntil - Now()) / 86400;
+                    if (extra > 0) { if (!TakeCash(p, extra, "layout change")) { Msg(p, "The bigger layout costs " + Money(extra) + " for the days you already paid."); return; } me.TotalPaid += extra; RentPaid(p.userID, p.displayName, extra); AptLog(me, "Layout difference|-" + Money(extra)); }
                     var old = me.Size; me.Size = to;
                     foreach (var bp in me.Pieces.Where(x => x.X >= SizeW(to) || x.Y >= SizeW(to) || x.F > SizeFloors(to)).ToList()) { KillNet(bp.Net); KillNet(bp.Net2); me.Pieces.Remove(bp); }
                     if (SizeW(to) < SizeW(old)) foreach (var e in ThingsIn(me).Where(e => { var q = e.transform.position - Origin(me); return q.x > SizeW(to) * 3f || q.z > SizeW(to) * 3f; })) { var lk = new Locker { Owner = me.Owner, Until = Now() + cfg.LockerDays * 86400L }; CollectInto(e, lk.Items); if (lk.Items.Count > 0) apsData.Lockers.Add(lk); e.Kill(); }
@@ -564,7 +575,7 @@
                     }
             }
         }
-        long Refund(Apt a) { return Math.Max(0, (a.PaidUntil - Now()) / 86400) * RentFor(a) + (a.Overdue > 0 ? 0 : a.Deposit); }
+        long Refund(Apt a) { return Math.Min(a.TotalPaid, Math.Max(0, (a.PaidUntil - Now()) / 86400) * RentFor(a) + (a.Overdue > 0 ? 0 : a.Deposit)); }   // never more than was paid (happy hour / price changes)
         void TakenToday(long n) { var day = DateTime.Now.ToString("yyyy-MM-dd"); if (apsData.TakenDay != day) { apsData.TakenDay = day; apsData.TakenToday = 0; } apsData.TakenToday += n; }
 
         void Rent(BasePlayer p, int doorId)

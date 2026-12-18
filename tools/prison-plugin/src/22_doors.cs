@@ -22,6 +22,7 @@
             "ACCESS|hours|Opening hours|PB|bool|off||Only opens between the hours below (game time).",
             "ACCESS|from|Opens at (hour)|PB|int|8|0,6,7,8,9,10,12,14,16,18,20,22|",
             "ACCESS|to|Closes at (hour)|PB|int|20|2,4,6,12,16,18,20,21,22,23,24|",
+            "ACCESS|clock|Opening hours follow|PB|choice|game|game,server|game = Rust day/night clock, server = the server's real clock.",
             "ACCESS|guards|Guards always get in|APB|bool|on||Players with the guard job.",
             "ACCESS|wanted|Keep out at wanted stars|APB|int|0|0,1,2,3,4,5|0 = off.",
             "ACCESS|jailed|Keep out jailed players|APB|bool|on||",
@@ -52,6 +53,13 @@
             "BUSINESS|staff|Staff keys the renter can give|B|int|3|0,1,2,3,5,8|",
             "BUSINESS|rename|Renter can name the shop|B|bool|on||",
             "BUSINESS|knock|Tell the renter about visitors when closed|B|bool|on||",
+            "INTERACT|prompt|Rent popup when looked at|A|bool|on||Off = no RENT popup and E does nothing on a free door.",
+            "INTERACT|tpin|E takes them inside (teleport)|PB|bool|off||E on the door = teleport to the inside spot (APARTMENTS ADMIN > RULES > SET INSIDE SPOT). Outside opening hours E does nothing.",
+            "INTERACT|once|Only once per 24 h (a shift)|PB|bool|off||With E takes them inside: each player gets in once a day.",
+            "INTERACT|pickable|Can be lockpicked (E with a lockpick)|APB|bool|off||Players without access press E holding a lockpick (cfg Lockpicks).",
+            "INTERACT|picklevel|Lockpick difficulty|APB|int|2|1,2,3|1 = 3 easy pins, 3 = 5 hard pins.",
+            "INTERACT|pickalarm|Tell the renter about a pick attempt|APB|bool|on||",
+            "INTERACT|pickin|A picked apartment lets them in|A|bool|on||Off = the lock clicks but the room stays shut.",
         };
         class DoorRule { public string Group, Key, Label, Cats, Kind, Def, Hint; public string[] Opts; }
         static readonly List<DoorRule> DoorRules = DoorRuleText.Select(s => s.Split('|')).Select(f => new DoorRule { Group = f[0], Key = f[1], Label = f[2], Cats = f[3], Kind = f[4], Def = f[5], Opts = f[6] == "" ? new string[0] : f[6].Split(','), Hint = f[7] }).ToList();
@@ -220,6 +228,7 @@
             if (p == null || l == null) return null;
             var d = DoorOfLock(l); if (d == null) return null;
             var de = l.GetParentEntity() as global::Door; if (de != null && de.IsOpen()) return true;   // closing is always fine
+            if (d.Cat != "apartment" && RB(d, "tpin") && !IsAdmin(p)) return false;   // E teleports inside instead (AaTryEnter)
             if (d.Cat == "apartment")
             {
                 if (!d.Enabled || d.NpcHome) { Msg(p, d.NpcHome ? "Somebody lives here. No answer." : "This door is closed for now."); return IsAdmin(p) ? (object)true : false; }
@@ -252,6 +261,7 @@
         // the doors that aren't apartments, when they open (also without a lock: then it is shut again if the rules say no)
         void DoorOpenedOther(BasePlayer p, global::Door door, AptDoor d)
         {
+            if (RB(d, "tpin") && !IsAdmin(p)) { door.SetOpen(false); return; }
             var locked = door.GetSlot(BaseEntity.Slot.Lock) != null && cityLocks.Contains(door.GetSlot(BaseEntity.Slot.Lock).net.ID.Value);
             if (!locked)
             {
@@ -289,7 +299,7 @@
                 return null;
             }
             // public
-            if (RB(d, "hours") && !InHours(d)) return "Open " + RI(d, "from") + ":00 - " + RI(d, "to") + ":00 (game time).";
+            if (RB(d, "hours") && !InHours(d)) return "Open " + RI(d, "from") + ":00 - " + RI(d, "to") + ":00" + (RuleGet(d, "clock") == "server" ? "." : " (game time).");
             switch (RuleGet(d, "who"))
             {
                 case "residents": if (AptOf(p.userID) == null && !apsData.Apts.Values.Any(a => a.Keys.ContainsKey(p.userID))) return "Residents only."; break;
@@ -310,7 +320,7 @@
             }
             return null;
         }
-        bool InHours(AptDoor d) { float h = GameHour(); int a = RI(d, "from"), b = RI(d, "to"); return a <= b ? h >= a && h < b : h >= a || h < b; }
+        bool InHours(AptDoor d) { float h = RuleGet(d, "clock") == "server" ? DateTime.Now.Hour + DateTime.Now.Minute / 60f : GameHour(); int a = RI(d, "from"), b = RI(d, "to"); return a <= b ? h >= a && h < b : h >= a || h < b; }
 
         void DoorAllowed(BasePlayer p, AptDoor d)
         {

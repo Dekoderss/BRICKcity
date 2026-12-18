@@ -81,6 +81,7 @@
             var p = planner?.GetOwnerPlayer(); if (p == null || !Real(p)) return null;
             var item = planner.GetItem(); if (item == null) return null;
             if (!IsAdmin(p) && InAirlock(target.GetWorldPosition())) { Msg(p, "Nothing can be placed in the airlock: the entrance stays clear."); return false; }
+            var va = AptAt(target.GetWorldPosition()); if (!IsAdmin(p) && va != null && va.Venue) { Msg(p, "This room belongs to the city: nothing can be placed here."); return false; }
             var zoneBlock = ZoneBuildBlock(p, item.info.shortname, prefab); if (zoneBlock != null) { Msg(p, zoneBlock); return false; }
             if (permission.UserHasPermission(p.UserIDString, PermBypassLimits)) return null;
             var r = Rule(item.info.shortname); if (r == null) return null;

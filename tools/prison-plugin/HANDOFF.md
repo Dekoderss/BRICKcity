@@ -105,6 +105,19 @@ what was NOT tested in game.
    ACTIONS (bulk tools, BACKUPS of what was inside) and RENT SINCE WIPE (WipeCheck keys on SaveRestore.SaveCreatedTime;
    every rent payment goes through RentPaid). /apsadmin, /aps admin and the /bca APS card open it; DOORS rules = /doors.
    SELECT clicks redraw only the row mark, toolbar and footer so the scroll list keeps its place. Untested in game.
+   Round 2: the filter is one cycling button (12 filters, < goes back); right column tabs EDIT / LAYOUT (2D room plan
+   from Apt.Pieces) / RULES (door type, profile + room, door rules of the ticked doors, then server cfg via reflection)
+   / CITY (RentScalePct, happy hour = apsData.HappyUntil + HappyPct in RentFor, RentFreeze in ApsTick60, AutoEvict,
+   amnesty, +1 day for all, advertise, evict overdue). Door rules added: clock (game/server hours), tpin (E teleports
+   to R["in"] or the venue room; door itself stays shut), once (one E-entry per 24 h, apsData.Shift), pickable/picklevel/
+   pickalarm/pickin (lockpick minigame from 30_props.cs, PickEnd calls AaPicked for Def.Id "citydoor").
+   23_venues.cs: a public door with a PROFILE (restaurant/store/hotel/event/club/gym/office presets) + layout Design
+   (+ optional Design.Interior, a list of DThing prefabs relative to the room origin) gets its own sky room: an Apt with
+   Venue=true, Owner 0, PaidUntil far ahead, linked by R["venue"]. Interior missing -> DESIGN NOW builds a Staging Apt,
+   the admin goes in, /aps design done saves ThingsIn (no building blocks/drops/children) and builds the waiting doors.
+   Staging rooms are removed on load. Non-admins can't place things in venue rooms (CanBuild).
+   Rent logic: overdue days must be paid (no longer forgiven), refund is capped at TotalPaid, a bigger layout charges
+   the rent difference for the paid days, /aps home refuses jailed players.
 6. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default
    `piano`), each song has `Instrument` too, and a pianist only plays songs for his own instrument. Placed instruments
    (ItemModDeployable with StaticInstrument) are spawned and he sits at them; held ones (InstrumentTool) go into his
