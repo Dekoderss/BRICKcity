@@ -55,7 +55,8 @@ def hub_admin(els):
     mods = [e for e in out if e['parent'] == P + 'frame' and e['name'][len(P):].startswith('module_')]
     x0, top = 16.0, -152.0
     out.insert(out.index(mods[0]), el('cards', 'frame', [
-        {'type': 'UnityEngine.UI.ScrollView', 'vertical': True, 'horizontal': False, 'movementType': 'Clamped', 'scrollSensitivity': 30,
+        {'type': 'UnityEngine.UI.Image', 'color': '0 0 0 0.01'},   # catches the mouse wheel between cards too
+        {'type': 'UnityEngine.UI.ScrollView', 'vertical': True, 'horizontal': False, 'movementType': 'Clamped', 'inertia': True, 'decelerationRate': 0.2, 'scrollSensitivity': 45,
          'contentTransform': {'anchormin': '0 1', 'anchormax': '1 1', 'offsetmin': '0 -613.33', 'offsetmax': '0 0'},
          'verticalScrollbar': {'size': 5, 'autoHide': False, 'handleColor': ACCENT + ' 0.9', 'highlightColor': '0.88 0.44 0.26 1', 'pressedColor': '0.88 0.44 0.26 1', 'trackColor': '0 0 0 0.35'}},
         {'type': 'RectTransform', 'anchormin': '0 1', 'anchormax': '0 1', 'offsetmin': fmt(x0, -557.33), 'offsetmax': fmt(741, top)}]))

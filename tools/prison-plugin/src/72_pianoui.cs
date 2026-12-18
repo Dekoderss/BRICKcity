@@ -212,7 +212,8 @@
                 if (items[i][2] != "1") o.Add(E(c + ".a", c, Tx("x" + items[i][2], 8, PmText, "LowerRight") + ",{\"type\":\"RectTransform\",\"anchormin\":\"0 0\",\"anchormax\":\"1 1\",\"offsetmin\":\"0 1\",\"offsetmax\":\"-2 0\"}"));
             }
         }
-        static string PmIcon(int itemid, ulong skin) { return "{\"type\":\"UnityEngine.UI.Image\",\"itemid\":" + itemid + ",\"skinid\":" + skin + "}"; }
+        // shortcut: no skinid, a skin the client can't resolve is the likeliest cause of the AddUI crash; add it back once tested
+        static string PmIcon(int itemid, ulong skin) { return "{\"type\":\"UnityEngine.UI.Image\",\"itemid\":" + itemid + "}"; }
         static string PmInput(string text, string cmd, int size, string align, int limit)
         {
             return "{\"type\":\"UnityEngine.UI.InputField\",\"text\":\"" + Esc(text) + "\",\"fontSize\":" + size + ",\"font\":\"robotocondensed-regular.ttf\",\"align\":\"" + align + "\",\"color\":\"0.906 0.878 0.82 1\",\"command\":\"" + Esc(cmd) + "\",\"characterLimit\":" + limit + ",\"lineType\":\"SingleLine\",\"needsKeyboard\":true}";
