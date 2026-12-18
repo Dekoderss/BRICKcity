@@ -691,6 +691,7 @@ namespace Oxide.Plugins
         void Tick60()
         {
             try { ProfTick60(); } catch (Exception e) { PrintError("Wage tick: " + e.Message); }
+            try { PianoTick60(); } catch (Exception e) { PrintError("Piano tick: " + e.Message); }
             try { LawTick60(); } catch (Exception e) { PrintError("Jail tick: " + e.Message); }
             try { ApsTick60(); } catch (Exception e) { PrintError("Rent tick: " + e.Message); }
             try { QuestsTick60(); } catch (Exception e) { PrintError("Quest tick: " + e.Message); }
@@ -1082,14 +1083,14 @@ namespace Oxide.Plugins
             ["BUILDING"] = "What each piece and tier costs in the build editor.", ["LAW & JAIL"] = "Stars, fines, bounties, stops and jail time.",
             ["PERMITS"] = "Gun, taxi and build permits: price, renewal, length and level.", ["TAXI & QUESTS"] = "Taxi fares and how quests start.",
             ["LEVELS & JOBS"] = "REP curve, job pay and parole.", ["SWITCHES"] = "Features you can turn on or off.",
-            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.", ["PIANOMAN"] = "Songs the pianist plays (/pianotest <song>): vocals link and piano notes.",
+            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.", ["PIANOMAN"] = "Songs the pianists play: vocals link and piano notes. Pianists, zones and kits: /pianoman.",
         };
         // field|category|label|hint (fields not listed still show, under ECONOMY)
         static readonly string[] SetText =
         {
             "StartCash|ECONOMY|Start cash|Money a new inmate gets on first join.", "RollCallCash|ECONOMY|Roll call pay|Paid for reaching a roll call zone in time.",
             "RollCallRep|ECONOMY|Roll call REP|REP for each roll call.", "RollCallHours|ECONOMY|Roll call every|Hours between roll calls.",
-            "PianoAtRollCall|PIANOMAN|Plays at roll call|The pianist plays in every roll call zone when a roll call starts.", "PianoOutfit|PIANOMAN|What he wears|Clothing shortnames, comma separated. Used when no inventory is copied.", "PianoKit|PIANOMAN|Copied inventory|slot:item:amount:skin, filled by /pianotest copy.", "RollCallMinutes|ECONOMY|Roll call lasts|Minutes players get to reach a roll call zone. Zones: /zadmin, Players, Roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
+            "PianoAtRollCall|PIANOMAN|Roll call shows|Pianists walk up in their zones when a roll call starts (each pianist also has its own switch).", "RollCallMinutes|ECONOMY|Roll call lasts|Minutes players get to reach a roll call zone. Zones: /zadmin, Players, Roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
             "DoorRentCell|HOMES|Cell rent|Per day. Small cells.", "DoorRentApartment|HOMES|Apartment rent|Per day. Medium homes.", "DoorRentVip|HOMES|VIP suite rent|Per day. Big homes.",
             "VipDiscountPct|HOMES|VIP discount|Rent off for the vip group.", "MaxDaysAhead|HOMES|Max days paid ahead|Most days of rent a tenant can prepay.",
             "GraceHours|HOMES|Eviction after|Hours after rent runs out before eviction.", "WarnHours|HOMES|Rent warning|Hours before rent runs out that tenants are warned.",
@@ -1160,6 +1161,7 @@ namespace Oxide.Plugins
             foreach (var f in typeof(Cfg).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
             {
                 if (f.Name == "StorageBase") continue;   // limits use their own base (LIMITS tab)
+                if (f.Name.StartsWith("Piano") && f.Name != "PianoAtRollCall") continue;   // pianists live in /pianoman; the rest is old single-pianist data
                 string[] t; text.TryGetValue(f.Name, out t);
                 var fi = f; var it = new SetItem { Key = "cfg." + f.Name, Cat = t != null ? t[1] : "ECONOMY", Label = t != null ? t[2] : Human(f.Name), Hint = t != null ? t[3] : "", Unit = UnitOf(f.Name) };
                 if (f.FieldType == typeof(int)) { it.Num = () => (int)fi.GetValue(cfg); it.Put = s => fi.SetValue(cfg, (int)Math.Round(double.Parse(s, CultureInfo.InvariantCulture))); it.Def = Fmt((int)fi.GetValue(CfgDefaults)); }
@@ -7769,9 +7771,20 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
         }
 
         // ======================================================================== 70_piano.cs
-        // /pianotest [song]: a piano appears where the admin looks, a pianist walks up, sits down and plays the song's notes
+        // Piano Man: a piano appears, a pianist walks up, sits down and plays the song's notes
         // on the real Rust piano while a boombox behind it streams the vocals; then the pianist walks off and both vanish.
         // Songs: tools/prison-plugin/songs/to_notes.py turns a piano recording into a note line (start:length:midi:velocity;...).
+        // a pianist profile: who he is, what he wears and carries, which songs he plays, where and when (window: /pianoman)
+        class PianoProfile
+        {
+            public string Name = "Piano Man", Shown = "Pianist";
+            public bool On = true, AtRollCall = true, God = true, DropLoot = true;
+            public int EveryMin;   // extra shows between roll calls; 0 = only at roll call
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> Zones = new List<string>(), Songs = new List<string>(), Kit = new List<string>();
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> Outfit = new List<string> { "shirt.collared", "pants", "shoes.boots" };
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public Dictionary<string, string> Spots = new Dictionary<string, string>();   // zone id -> "x y z yaw"
+            [JsonIgnore] public long Next;
+        }
         class PianoSong { public string Vocals = "", Notes = ""; public float Lead = 3f; public bool On = true; }   // Lead = seconds of silence at the start of the vocals mp3
         partial class Cfg
         {
@@ -7780,63 +7793,96 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             {
                 ["rollcall1"] = new PianoSong { Vocals = "https://raw.githubusercontent.com/Dekoderss/BRICKcity/main/audio/rollcall1-vocals-pad3.mp3", Lead = 3f, Notes = "2.29:0.16:48:0.70;2.31:1.03:41:0.93;2.36:0.89:29:0.81;2.58:0.30:69:0.71;2.81:0.38:48:0.72;3.34:0.13:40:0.99;3.36:0.21:47:0.72;3.47:0.66:40:0.95;3.55:0.39:28:0.75;3.89:0.22:36:0.78;4.12:0.19:36:0.97;4.14:0.79:40:0.94;4.31:2.20:36:0.98;4.32:0.56:28:0.71;4.93:0.19:29:0.72;4.93:0.34:41:0.75;5.11:1.08:28:0.79;5.26:1.14:40:0.93;6.41:0.23:41:0.79;6.64:1.01:29:0.84;6.64:1.18:41:0.89;7.06:0.19:36:0.72;7.82:0.37:35:0.74;7.83:0.69:40:0.93;7.89:0.36:29:0.73;8.29:0.10:36:0.71;8.40:0.09:36:0.76;8.49:0.21:36:0.98;8.52:2.50:40:0.87;8.70:1.99:28:0.74;8.70:2.24:36:0.96;11.11:1.13:41:0.93;11.12:0.13:48:0.75;11.14:0.92:29:0.81;11.20:0.49:36:0.72;12.23:0.64:28:0.76;12.23:0.88:40:0.91;12.85:0.20:36:0.73;13.05:0.09:36:0.92;13.12:1.55:40:0.84;13.14:0.12:36:1.00;13.25:2.16:36:0.96;13.50:0.10:60:0.70;13.74:0.78:28:0.75;14.42:0.12:70:0.71;14.66:0.09:41:0.79;14.77:0.67:41:0.80;15.44:0.91:36:0.79;15.44:1.02:41:0.92;15.57:0.88:29:0.82;16.46:0.19:41:0.79;16.65:0.77:40:0.94;16.81:0.45:28:0.76;16.87:0.35:48:0.71;17.37:0.13:34:0.80;17.41:0.63:41:0.75;17.49:0.94:34:0.91;17.63:0.22:28:0.72;18.04:0.39:28:0.80;18.04:0.39:40:0.94" },
                 ["song3"] = new PianoSong { Lead = 0f, Notes = PianoSong3 },
-                ["song4"] = new PianoSong { Vocals = "https://raw.githubusercontent.com/Dekoderss/BRICKcity/main/audio/song4-vocals-pad3.mp3", Lead = 3f, Notes = PianoSong4 },
+                ["song4"] = new PianoSong { Vocals = "https://raw.githubusercontent.com/Dekoderss/BRICKcity/main/audio/song4-vocals-v2.mp3", Lead = 3f, Notes = PianoSong4 },
             };
             public bool PianoAtRollCall = true;
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<PianoProfile> PianoProfiles = new List<PianoProfile>();
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> PianoSeeded = new List<string>();   // songs Claude added once; deleting one keeps it deleted
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> PianoOutfit = new List<string> { "shirt.collared", "pants", "shoes.boots" };
-            // "/pianotest copy" fills this from the admin's inventory: slot:shortname:amount:skin (wear, belt, main). When set it replaces the outfit.
+            // before profiles (kept only to move into the first profile): slot:shortname:amount:skin
+            public string PianoName = "Pianist"; public bool PianoGod = true, PianoDropLoot = true;
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> PianoKit = new List<string>();
         }
         // song3: piano only, from the person's MIDI (songs/midi_to_notes.py), 604 notes, 57 s
         const string PianoSong3 = "0.00:0.21:24:1.00;0.00:0.21:44:1.00;0.00:0.21:48:1.00;0.00:0.30:67:1.00;0.12:0.10:55:0.78;0.23:0.10:64:0.79;0.35:0.10:36:0.76;0.46:0.21:24:1.00;0.46:0.21:43:1.00;0.46:0.21:60:1.00;0.46:0.21:63:1.00;0.46:0.21:67:1.00;0.46:0.30:72:1.00;0.46:0.21:84:1.00;0.46:0.30:91:1.00;0.67:0.10:67:0.80;0.88:0.21:24:1.00;0.88:0.21:60:1.00;0.99:0.10:60:0.76;1.09:0.10:63:0.78;1.30:0.21:24:1.00;1.30:0.21:60:1.00;1.30:0.21:72:1.00;1.40:0.10:36:0.77;1.72:0.42:24:1.00;1.72:0.42:56:1.00;1.72:0.42:86:1.00;1.82:0.10:44:0.77;1.93:0.10:84:0.78;2.03:0.10:44:0.77;2.14:0.30:51:1.00;2.14:0.21:63:1.00;2.14:0.40:82:1.00;2.25:0.10:60:0.76;2.36:0.10:44:0.80;2.58:0.21:32:1.00;2.68:0.10:78:0.77;2.79:0.10:63:0.78;3.00:0.21:30:1.00;3.00:0.21:32:1.00;3.00:0.21:56:1.00;3.10:0.10:79:0.77;3.20:0.10:56:0.78;3.41:0.21:29:1.00;3.41:0.21:30:1.00;3.52:0.10:60:0.78;3.63:0.21:29:1.00;3.63:0.21:48:1.00;3.63:0.21:91:1.00;3.74:0.10:89:0.77;3.85:0.21:29:1.00;3.85:0.21:56:1.00;3.96:0.10:87:0.77;4.08:0.10:41:0.81;4.19:0.10:60:0.77;4.30:0.21:57:1.00;4.41:0.10:60:0.77;4.52:0.10:86:0.79;4.63:0.10:41:0.77;4.74:0.21:48:1.00;4.74:0.21:56:1.00;4.84:0.10:60:0.78;4.95:0.10:41:0.79;5.05:0.10:56:0.77;5.15:0.21:25:1.00;5.15:0.21:45:1.00;5.26:0.10:55:0.77;5.37:0.21:25:1.00;5.37:0.21:44:1.00;5.37:0.21:96:1.00;5.59:0.21:25:1.00;5.59:0.21:44:1.00;5.59:0.30:59:1.00;5.59:0.21:62:1.00;5.70:0.10:56:0.76;5.80:0.21:25:1.00;5.80:0.21:92:1.00;6.01:0.21:25:1.00;6.01:0.21:44:1.00;6.01:0.21:59:1.00;6.12:0.10:71:0.76;6.24:0.21:25:1.00;6.24:0.21:44:1.00;6.35:0.10:37:0.77;6.46:0.21:53:1.00;6.46:0.21:59:1.00;6.46:0.21:62:1.00;6.56:0.10:71:0.77;6.66:0.21:24:1.00;6.66:0.21:62:1.00;6.87:0.10:56:0.80;6.97:0.10:55:0.78;7.07:0.10:64:0.77;7.17:0.10:63:0.77;7.27:0.21:24:1.00;7.27:0.21:60:1.00;7.27:0.10:63:1.00;7.27:0.21:72:1.00;7.38:0.10:36:0.78;7.50:0.10:91:0.79;7.73:0.21:24:1.00;7.73:0.21:43:1.00;7.73:0.21:60:1.00;7.73:0.21:63:1.00;7.73:0.40:72:1.00;7.84:0.10:67:0.77;7.94:0.10:63:0.77;8.05:0.10:72:0.77;8.15:0.21:24:1.00;8.15:0.21:60:1.00;8.15:0.21:63:1.00;8.25:0.10:60:0.77;8.57:0.42:24:1.00;8.57:0.42:33:1.00;8.57:0.42:52:1.00;8.57:0.42:86:1.00;8.68:0.10:63:0.77;8.79:0.10:84:0.80;8.90:0.10:51:0.78;9.01:0.21:32:1.00;9.01:0.21:82:1.00;9.11:0.10:82:0.76;9.43:0.21:32:1.00;9.53:0.10:63:0.77;9.64:0.10:79:0.78;9.74:0.10:80:0.77;9.84:0.21:29:1.00;9.84:0.30:32:1.00;9.84:0.30:44:1.00;9.96:0.10:79:0.77;10.18:0.10:56:0.77;10.29:0.21:29:1.00;10.29:0.21:30:1.00;10.29:0.21:45:1.00;10.29:0.21:48:1.00;10.40:0.10:60:0.78;10.51:0.10:91:0.77;10.62:0.10:41:0.78;10.73:0.10:89:0.81;10.95:0.10:87:0.80;11.06:0.10:60:0.77;11.17:0.21:29:1.00;11.27:0.10:60:0.77;11.48:0.10:60:0.77;11.59:0.21:29:1.00;11.59:0.21:60:1.00;11.70:0.10:86:0.77;11.81:0.10:41:0.77;12.03:0.21:25:1.00;12.03:0.21:45:1.00;12.14:0.10:56:0.77;12.25:0.10:56:0.79;12.36:0.10:67:0.77;12.47:0.10:62:0.80;12.57:0.10:56:0.77;12.68:0.10:92:0.79;12.78:0.10:56:0.77;12.89:0.21:60:1.00;12.89:0.21:67:1.00;13.10:0.10:69:0.80;13.20:0.10:67:0.77;13.30:0.10:71:0.80;13.41:0.10:71:0.77;13.51:0.10:56:0.79;13.62:0.10:56:0.76;13.72:0.10:67:0.79;13.83:0.10:64:0.77;13.93:0.10:64:0.77;14.04:0.10:67:0.81;14.14:0.10:72:0.79;14.24:0.10:91:0.77;14.35:0.10:63:0.79;14.45:0.10:36:0.77;14.67:0.10:72:0.77;14.78:0.10:60:0.77;14.89:0.10:72:0.77;15.00:0.10:60:0.80;15.11:0.10:60:0.77;15.22:0.10:60:0.79;15.33:0.10:60:0.77;15.44:0.10:63:0.79;15.55:0.10:44:0.77;15.66:0.10:63:0.77;15.88:0.42:32:1.00;15.88:0.42:51:1.00;15.99:0.10:60:0.77;16.10:0.10:68:0.81;16.32:0.21:32:1.00;16.32:0.21:51:1.00;16.32:0.21:60:1.00;16.32:0.21:72:1.00;16.54:0.10:72:0.78;16.65:0.10:63:0.78;16.76:0.10:72:0.79;16.87:0.10:72:0.77;16.97:0.10:72:0.78;17.08:0.10:60:0.77;17.18:0.21:29:1.00;17.18:0.21:41:1.00;17.29:0.10:60:0.77;17.40:0.10:60:0.80;17.51:0.10:60:0.77;17.62:0.21:29:1.00;17.62:0.21:41:1.00;17.62:0.21:53:1.00;17.82:0.10:29:1.00;17.82:0.21:48:1.00;18.02:0.10:29:1.00;18.02:0.10:48:1.00;18.25:0.10:60:0.77;18.48:0.10:80:0.79;18.70:0.10:62:0.78;18.81:0.10:60:0.80;18.92:0.10:62:0.79;19.02:0.10:62:0.78;19.12:0.10:71:0.79;19.22:0.10:62:0.77;19.32:0.21:29:1.00;19.32:0.30:43:1.00;19.42:0.10:67:0.76;19.63:0.10:43:0.77;19.74:0.21:50:1.00;19.85:0.10:83:0.78;19.96:0.10:83:0.79;20.07:0.10:59:0.78;20.18:0.10:62:0.81;20.29:0.10:43:0.77;20.40:0.10:36:0.80;20.51:0.10:67:0.77;20.62:0.10:64:0.80;20.73:0.10:64:0.77;20.84:0.10:55:0.77;20.95:0.10:64:0.77;21.06:0.21:24:1.00;21.16:0.10:64:0.77;21.36:0.10:36:0.80;21.45:0.21:51:1.00;21.45:0.21:72:1.00;21.56:0.10:60:0.78;21.67:0.10:72:0.79;21.79:0.10:72:0.78;21.90:0.10:84:0.80;22.00:0.10:72:0.77;22.10:0.10:83:0.80;22.21:0.10:84:0.78;22.31:0.10:68:0.81;22.42:0.10:63:0.77;22.54:0.10:56:0.79;22.76:0.84:24:1.00;22.76:0.84:36:1.00;22.76:0.42:82:1.00;22.86:0.10:60:0.78;22.96:0.10:56:0.80;23.07:0.10:56:0.78;23.17:0.21:32:1.00;23.17:0.21:56:1.00;23.28:0.10:72:0.77;23.39:0.10:72:0.78;23.50:0.10:68:0.77;23.61:0.10:80:0.79;23.72:0.10:79:0.77;23.82:0.10:79:0.79;23.93:0.10:42:0.77;24.03:0.21:29:1.00;24.03:0.21:48:1.00;24.03:0.21:53:1.00;24.03:0.21:65:1.00;24.03:0.21:72:1.00;24.14:0.10:65:0.77;24.25:0.10:72:0.79;24.36:0.10:91:0.77;24.47:0.21:29:1.00;24.47:0.21:53:1.00;24.58:0.10:89:0.77;24.68:0.10:87:0.79;24.79:0.10:65:0.78;24.89:0.30:48:1.00;24.89:0.21:84:1.00;24.89:0.21:85:1.00;25.00:0.10:65:0.77;25.11:0.10:56:0.78;25.22:0.10:68:0.77;25.33:0.10:56:0.80;25.44:0.10:60:0.77;25.55:0.10:60:0.79;25.66:0.10:67:0.79;25.77:0.10:67:0.80;25.88:0.10:55:0.77;25.98:0.10:86:0.79;26.09:0.10:62:0.79;26.19:0.21:25:1.00;26.19:0.21:43:1.00;26.19:0.21:55:1.00;26.19:0.21:60:1.00;26.19:0.21:84:1.00;26.30:0.10:83:0.77;26.40:0.10:82:0.79;26.51:0.10:71:0.80;26.61:0.10:71:0.80;26.72:0.10:71:0.77;26.82:0.10:67:0.79;26.92:0.10:71:0.77;27.03:0.10:62:0.80;27.13:0.10:75:0.77;27.24:0.21:24:1.00;27.24:0.21:75:1.00;27.45:0.10:60:0.79;27.55:0.10:60:0.77;27.66:0.10:60:0.77;27.76:0.10:64:0.77;27.86:0.10:60:0.79;27.97:0.10:55:0.77;28.07:0.10:63:0.79;28.18:0.10:55:0.77;28.28:0.21:24:1.00;28.28:0.21:55:1.00;28.28:0.30:60:1.00;28.39:0.10:62:0.78;28.49:0.10:62:0.79;28.60:0.10:48:0.77;28.70:0.10:63:0.80;28.81:0.10:63:0.77;28.92:0.10:63:0.80;29.03:0.10:63:0.77;29.14:0.21:24:1.00;29.14:0.21:44:1.00;29.14:0.21:60:1.00;29.14:0.21:63:1.00;29.25:0.10:56:0.77;29.35:0.10:63:0.79;29.45:0.10:62:0.77;29.56:0.10:60:0.80;29.67:0.10:63:0.77;29.78:0.10:67:0.79;30.00:0.10:63:0.80;30.11:0.10:63:0.77;30.22:0.10:65:0.79;30.33:0.10:67:0.77;30.44:0.10:63:0.80;30.55:0.10:63:0.78;30.65:0.10:60:0.79;30.75:0.10:63:0.77;30.86:0.21:24:1.00;30.86:0.21:43:1.00;30.86:0.21:44:1.00;30.86:0.21:65:1.00;31.08:0.10:56:0.79;31.19:0.10:65:0.78;31.30:0.10:62:0.80;31.52:0.10:65:0.80;31.63:0.10:65:0.79;31.84:0.10:72:0.77;31.94:0.10:65:0.80;32.14:0.10:72:0.81;32.34:0.10:65:0.79;32.45:0.10:42:0.77;32.55:0.21:24:1.00;32.55:0.21:36:1.00;32.55:0.21:44:1.00;32.55:0.21:48:1.00;32.55:0.21:55:1.00;32.55:0.21:67:1.00;32.66:0.10:60:0.77;32.78:0.10:72:0.79;32.89:0.10:55:0.77;33.00:0.10:67:0.79;33.11:0.10:67:0.77;33.22:0.10:63:0.80;33.44:0.21:24:1.00;33.44:0.40:43:1.00;33.44:0.21:48:1.00;33.44:0.21:62:1.00;33.44:0.21:67:1.00;33.54:0.10:67:0.80;33.65:0.10:63:0.79;33.75:0.10:72:0.79;33.85:0.10:72:0.80;33.96:0.10:60:0.77;34.08:0.10:72:0.79;34.19:0.10:55:0.79;34.30:0.21:24:1.00;34.30:0.21:43:1.00;34.30:0.21:58:1.00;34.30:0.21:62:1.00;34.40:0.10:70:0.77;34.50:0.10:70:0.79;34.61:0.10:70:0.77;34.71:0.10:70:0.80;34.82:0.10:62:0.77;34.93:0.10:70:0.79;35.04:0.10:55:0.78;35.15:0.10:70:0.80;35.26:0.10:70:0.77;35.48:0.10:68:0.79;35.60:0.10:68:0.80;35.70:0.10:62:0.77;35.81:0.10:68:0.79;35.91:0.10:67:0.77;36.01:0.10:63:0.81;36.12:0.10:60:0.78;36.22:0.10:63:0.80;36.33:0.10:62:0.77;36.43:0.10:63:0.79;36.54:0.10:55:0.77;36.64:0.10:63:0.79;36.75:0.10:55:0.77;36.85:0.10:67:0.80;36.96:0.10:63:0.77;37.07:0.10:67:0.80;37.18:0.10:63:0.77;37.29:0.21:24:1.00;37.29:0.21:55:1.00;37.29:0.21:72:1.00;37.40:0.10:63:0.77;37.51:0.10:72:0.80;37.62:0.10:62:0.78;37.73:0.10:70:0.80;37.84:0.10:62:0.77;37.94:0.10:70:0.78;38.05:0.10:70:0.77;38.15:0.10:62:0.80;38.25:0.10:70:0.77;38.36:0.10:62:0.79;38.46:0.10:70:0.77;38.57:0.10:70:0.80;38.79:0.10:70:0.79;38.90:0.10:74:0.77;39.01:0.21:36:1.00;39.01:0.21:58:1.00;39.11:0.10:70:0.77;39.22:0.10:74:0.79;39.32:0.10:74:0.77;39.43:0.10:72:0.81;39.53:0.10:55:0.77;39.64:0.10:72:0.79;39.74:0.10:67:0.77;39.84:0.10:62:0.79;40.05:0.10:63:0.79;40.16:0.10:67:0.77;40.26:0.10:72:0.81;40.37:0.10:60:0.77;40.48:0.10:63:0.79;40.59:0.10:67:0.77;40.70:0.10:65:0.81;40.81:0.10:63:0.77;40.91:0.10:65:0.80;41.02:0.10:53:0.77;41.12:0.21:32:1.00;41.12:0.21:39:1.00;41.12:0.21:51:1.00;41.12:0.30:56:1.00;41.12:0.30:67:1.00;41.23:0.10:63:0.77;41.34:0.10:60:0.78;41.45:0.10:65:0.77;41.56:0.10:63:0.80;41.67:0.10:65:0.77;41.78:0.10:44:0.80;41.89:0.10:65:0.78;42.00:0.10:63:0.80;42.11:0.10:72:0.77;42.21:0.10:63:0.80;42.32:0.10:63:0.77;42.42:0.10:63:0.80;42.53:0.10:63:0.77;42.64:0.10:72:0.79;42.75:0.10:63:0.77;42.86:0.21:32:1.00;42.86:0.21:39:1.00;42.97:0.10:68:0.77;43.08:0.10:72:0.79;43.30:0.84:24:1.00;43.30:0.84:36:1.00;43.30:0.42:62:1.00;43.41:0.10:72:0.77;43.51:0.10:68:0.78;43.62:0.10:70:0.78;43.72:0.10:74:0.81;43.83:0.10:68:0.77;43.94:0.10:72:0.78;44.05:0.10:67:0.78;44.16:0.10:51:0.79;44.26:0.10:60:0.79;44.36:0.10:72:0.79;44.46:0.10:60:0.77;44.56:0.10:60:0.80;44.78:0.10:68:0.79;44.89:0.10:60:0.77;45.00:0.10:60:0.80;45.21:0.10:60:0.79;45.42:0.10:80:0.81;45.53:0.10:80:0.77;45.64:0.10:80:0.79;45.75:0.10:70:0.78;45.86:0.10:80:0.81;45.97:0.10:68:0.77;46.08:0.10:80:0.79;46.19:0.10:80:0.78;46.30:0.21:31:1.00;46.30:0.21:32:1.00;46.30:0.21:43:1.00;46.30:0.21:55:1.00;46.40:0.10:67:0.77;46.51:0.10:43:0.79;46.61:0.10:60:0.77;46.72:0.10:67:0.80;46.93:0.10:67:0.79;47.03:0.10:67:0.77;47.14:0.21:31:1.00;47.14:0.21:55:1.00;47.14:0.21:71:1.00;47.24:0.10:62:0.77;47.35:0.10:79:0.79;47.45:0.10:55:0.78;47.55:0.10:79:0.80;47.66:0.10:67:0.77;47.77:0.10:79:0.78;47.88:0.10:67:0.77;47.99:0.21:24:1.00;47.99:0.21:36:1.00;47.99:0.21:48:1.00;47.99:0.21:60:1.00;48.11:0.10:60:0.77;48.22:0.10:64:0.79;48.33:0.10:55:0.77;48.44:0.10:62:0.79;48.54:0.10:67:0.77;48.64:0.10:63:0.79;48.75:0.10:60:0.77;48.85:0.10:79:0.79;48.96:0.10:36:0.77;49.06:0.10:67:0.80;49.27:0.10:67:0.79;49.38:0.10:67:0.77;49.48:0.10:75:0.79;49.59:0.10:84:0.77;49.69:0.10:60:0.79;49.80:0.10:84:0.78;49.91:0.10:67:0.79;50.02:0.10:55:0.77;50.13:0.10:63:0.79;50.24:0.10:75:0.77;50.35:0.10:75:0.79;50.46:0.10:67:0.77;50.57:0.10:75:0.79;50.68:0.10:48:0.77;50.79:0.10:67:0.79;50.90:0.10:84:0.78;51.01:0.10:75:0.79;51.12:0.10:84:0.78;51.22:0.10:65:0.79;51.33:0.10:60:0.79;51.43:0.10:55:0.80;51.54:0.10:86:0.78;51.64:0.10:86:0.78;51.75:0.10:60:0.77;51.85:0.10:55:0.79;51.95:0.10:65:0.77;52.06:0.10:82:0.79;52.16:0.10:48:0.77;52.27:0.10:60:0.79;52.38:0.10:77:0.77;52.49:0.10:86:0.78;52.60:0.10:77:0.78;52.71:0.10:82:0.77;52.81:0.10:86:0.77;52.92:0.10:82:0.79;53.02:0.10:67:0.78;53.13:0.10:60:0.80;53.24:0.10:67:0.77;53.35:0.10:60:0.78;53.46:0.10:84:0.78;53.57:0.10:79:0.79;53.67:0.10:72:0.77;53.78:0.10:67:0.79;53.88:0.10:79:0.78;53.99:0.10:79:0.80;54.20:0.10:67:0.80;54.30:0.10:79:0.77;54.40:0.10:72:0.79;54.52:0.10:91:0.77;54.63:0.10:91:0.80;54.74:0.10:79:0.79;54.85:0.10:82:0.81;54.95:0.10:70:0.77;55.05:0.10:55:0.79;55.16:0.10:82:0.78;55.26:0.10:70:0.79;55.37:0.10:89:0.77;55.48:0.10:82:0.79;55.59:0.10:62:0.78;55.70:0.10:89:0.79;55.81:0.10:60:0.77;55.91:0.10:82:0.79;56.02:0.10:70:0.77;56.12:0.10:67:0.80;56.23:0.10:67:0.77;56.33:0.10:77:0.79;56.44:0.10:89:0.77;56.54:0.16:24:1.00;56.54:0.16:36:1.00;56.54:0.16:44:1.00;56.54:0.16:48:1.00;56.64:0.10:67:0.77";
-        // song4: piano from the person's MIDI (times kept as-is so they match the vocals), 270 notes, 21 s; vocals padded 3 s
-        const string PianoSong4 = "0.14:0.27:31:1.00;0.14:0.27:35:1.00;0.14:0.27:40:1.00;0.14:0.27:43:1.00;0.14:0.27:54:1.00;0.14:0.27:59:1.00;0.14:0.22:66:1.00;0.25:0.12:66:0.77;0.35:0.10:66:0.77;0.45:0.10:66:0.78;0.56:0.12:48:0.76;0.67:0.12:67:0.77;0.78:0.12:64:0.76;1.00:0.27:36:1.00;1.00:0.27:55:1.00;1.00:0.27:64:1.00;1.13:0.12:66:0.76;1.26:0.12:71:0.78;1.38:0.12:59:0.76;1.51:0.12:66:0.80;1.64:0.12:66:0.78;1.78:0.12:66:0.79;1.91:0.12:66:0.76;2.04:0.27:35:1.00;2.04:0.27:42:1.00;2.04:0.27:54:1.00;2.04:0.27:59:1.00;2.04:0.27:66:1.00;2.18:0.12:52:0.76;2.58:0.53:31:1.00;2.58:0.52:52:1.00;2.71:0.12:66:0.77;2.85:0.12:71:0.77;2.98:0.12:52:0.77;3.11:0.27:40:1.00;3.11:0.50:52:1.00;3.11:0.27:55:1.00;3.11:0.27:59:1.00;3.24:0.12:66:0.76;3.37:0.12:71:0.77;3.50:0.12:52:0.77;3.62:0.12:64:0.80;3.76:0.12:64:0.77;3.89:0.12:71:0.81;4.02:0.12:64:0.77;4.16:0.27:31:1.00;4.16:0.27:36:1.00;4.16:0.27:40:1.00;4.16:0.27:52:1.00;4.16:0.27:55:1.00;4.16:0.27:59:1.00;4.16:0.27:64:1.00;4.29:0.12:71:0.76;4.42:0.27:31:1.00;4.42:0.27:35:1.00;4.42:0.27:40:1.00;4.42:0.27:43:1.00;4.42:0.27:45:1.00;4.42:0.27:50:1.00;4.42:0.27:59:1.00;4.56:0.12:71:0.77;4.69:0.12:74:0.78;4.82:0.12:71:0.77;4.95:0.27:31:1.00;4.95:0.27:50:1.00;4.95:0.27:62:1.00;5.07:0.12:64:0.76;5.20:0.10:50:1.00;5.34:0.12:55:0.76;5.47:0.12:79:0.81;5.60:0.12:62:0.77;5.74:0.27:33:1.00;5.74:0.27:50:1.00;5.74:0.27:55:1.00;5.74:0.27:74:1.00;5.86:0.12:71:0.78;5.99:0.12:79:0.80;6.12:0.12:43:0.77;6.25:0.27:43:1.00;6.25:0.27:50:1.00;6.25:0.27:55:1.00;6.25:0.27:57:1.00;6.25:0.27:59:1.00;6.38:0.12:71:0.77;6.51:0.12:62:0.77;6.65:0.12:62:0.78;6.78:0.12:69:0.80;6.91:0.12:69:0.77;7.05:0.12:60:0.80;7.18:0.12:60:0.79;7.31:0.27:33:1.00;7.31:0.27:41:1.00;7.31:0.27:52:1.00;7.31:0.27:57:1.00;7.31:0.38:64:1.00;7.31:0.25:69:1.00;7.45:0.12:69:0.76;7.58:0.12:69:0.79;7.71:0.12:60:0.77;7.85:0.12:57:0.81;7.98:0.12:60:0.77;8.10:0.12:64:0.81;8.23:0.12:64:0.77;8.36:0.27:31:1.00;8.36:0.27:41:1.00;8.36:0.27:43:1.00;8.36:0.27:46:1.00;8.36:0.27:57:1.00;8.49:0.12:52:0.76;8.63:0.38:32:1.00;8.63:0.27:33:1.00;8.63:0.27:36:1.00;8.63:0.27:40:1.00;8.63:0.27:41:1.00;8.63:0.27:48:1.00;8.63:0.27:60:1.00;8.76:0.12:67:0.77;8.89:0.12:64:0.78;9.02:0.12:48:0.77;9.15:0.27:36:1.00;9.15:0.27:48:1.00;9.15:0.27:64:1.00;9.28:0.12:60:0.77;9.40:0.10:36:1.00;9.40:0.10:48:1.00;9.40:0.27:56:1.00;9.40:0.10:64:1.00;9.53:0.12:48:0.77;9.66:0.27:30:1.00;9.66:0.10:36:1.00;9.66:0.10:48:1.00;9.66:0.10:64:1.00;9.66:0.27:72:1.00;9.79:0.12:60:0.77;9.91:0.12:60:0.80;10.05:0.12:64:0.79;10.18:0.12:72:0.79;10.31:0.12:67:0.78;10.45:0.27:42:1.00;10.45:0.25:60:1.00;10.58:0.12:60:0.76;10.72:0.12:64:0.79;10.85:0.12:52:0.77;10.98:0.12:52:0.80;11.49:1.07:28:1.00;11.49:0.53:40:1.00;11.49:0.53:52:1.00;11.49:0.53:55:1.00;11.49:0.25:64:1.00;11.63:0.12:64:0.77;11.76:0.12:71:0.79;11.89:0.12:64:0.77;12.03:0.27:31:1.00;12.03:0.27:33:1.00;12.03:0.27:40:1.00;12.03:0.27:43:1.00;12.03:0.27:52:1.00;12.03:0.25:64:1.00;12.16:0.12:64:0.77;12.30:0.11:64:0.80;12.43:0.12:64:0.78;12.56:0.27:31:1.00;12.56:0.27:38:1.00;12.56:0.27:40:1.00;12.56:0.27:43:1.00;12.56:0.27:59:1.00;12.56:0.25:64:1.00;12.70:0.12:64:0.76;12.83:0.27:31:1.00;12.83:0.27:40:1.00;12.83:0.27:45:1.00;12.83:0.27:50:1.00;12.83:0.27:59:1.00;12.96:0.12:71:0.77;13.10:0.12:64:0.77;13.23:0.12:64:0.77;13.35:0.12:71:0.80;13.48:0.12:71:0.76;13.61:0.27:31:1.00;13.61:0.27:50:1.00;13.61:0.27:59:1.00;13.61:0.27:60:1.00;13.74:0.12:71:0.76;13.87:0.27:31:1.00;13.87:0.27:40:1.00;13.87:0.27:43:1.00;13.87:0.27:50:1.00;13.87:0.27:59:1.00;13.87:0.38:62:1.00;13.87:0.27:64:1.00;14.01:0.12:55:0.77;14.14:0.12:71:0.81;14.27:0.12:71:0.80;14.40:0.12:62:0.79;14.52:0.12:64:0.77;14.65:0.27:43:1.00;14.65:0.38:50:1.00;14.65:0.27:55:1.00;14.65:0.27:57:1.00;14.79:0.12:71:0.76;14.92:0.12:71:0.80;15.05:0.12:71:0.79;15.19:0.12:69:0.81;15.31:0.12:64:0.77;15.44:0.12:76:0.78;15.57:0.12:67:0.77;15.70:0.27:33:1.00;15.70:0.27:52:1.00;15.70:0.27:60:1.00;15.70:0.25:69:1.00;15.70:0.27:76:1.00;15.83:0.12:69:0.76;15.96:0.12:69:0.78;16.10:0.12:72:0.77;16.23:0.27:33:1.00;16.23:0.27:40:1.00;16.23:0.27:41:1.00;16.23:0.27:45:1.00;16.23:0.38:64:1.00;16.36:0.12:69:0.79;16.50:0.12:69:0.81;16.63:0.12:69:0.77;16.76:0.27:33:1.00;16.76:0.27:45:1.00;16.76:0.25:60:1.00;16.90:0.12:60:0.77;17.03:0.27:36:1.00;17.03:0.27:40:1.00;17.03:0.25:48:1.00;17.03:0.27:64:1.00;17.17:0.12:48:0.77;17.30:0.12:60:0.79;17.43:0.12:48:0.78;17.57:0.12:67:0.80;17.70:0.12:48:0.77;17.83:0.27:36:1.00;17.83:0.27:48:1.00;17.83:0.27:55:1.00;17.83:0.27:67:1.00;17.97:0.12:60:0.76;18.10:0.27:36:1.00;18.10:0.27:60:1.00;18.10:0.27:64:1.00;18.10:0.38:67:1.00;18.10:0.27:79:1.00;18.23:0.12:52:0.77;18.37:0.11:67:0.81;18.50:0.12:67:0.79;18.62:0.12:67:0.80;18.75:0.12:60:0.76;18.88:0.27:42:1.00;18.88:0.27:57:1.00;18.88:0.27:60:1.00;19.01:0.12:59:0.76;19.15:0.12:64:0.77;19.28:0.12:64:0.77;19.41:0.12:52:0.81;19.54:0.12:64:0.77;19.67:0.12:52:0.77;19.79:0.12:52:0.77;19.92:0.12:71:0.80;20.03:0.10:52:0.77;20.36:0.53:29:1.00;20.36:0.53:45:1.00;20.50:0.12:40:0.75;20.63:0.12:64:0.75;20.77:0.27:68:1.00;20.77:0.27:71:1.00;20.90:0.12:75:0.79;21.30:0.12:75:0.76";
+        // song4: piano from the person's MIDI (times kept as-is so they match the vocals), last 3 s cut on request: 257 notes, 19.5 s; vocals padded 3 s at the start
+        const string PianoSong4 = "0.14:0.27:31:1.00;0.14:0.27:35:1.00;0.14:0.27:40:1.00;0.14:0.27:43:1.00;0.14:0.27:54:1.00;0.14:0.27:59:1.00;0.14:0.22:66:1.00;0.25:0.12:66:0.77;0.35:0.10:66:0.77;0.45:0.10:66:0.78;0.56:0.12:48:0.76;0.67:0.12:67:0.77;0.78:0.12:64:0.76;1.00:0.27:36:1.00;1.00:0.27:55:1.00;1.00:0.27:64:1.00;1.13:0.12:66:0.76;1.26:0.12:71:0.78;1.38:0.12:59:0.76;1.51:0.12:66:0.80;1.64:0.12:66:0.78;1.78:0.12:66:0.79;1.91:0.12:66:0.76;2.04:0.27:35:1.00;2.04:0.27:42:1.00;2.04:0.27:54:1.00;2.04:0.27:59:1.00;2.04:0.27:66:1.00;2.18:0.12:52:0.76;2.58:0.53:31:1.00;2.58:0.52:52:1.00;2.71:0.12:66:0.77;2.85:0.12:71:0.77;2.98:0.12:52:0.77;3.11:0.27:40:1.00;3.11:0.50:52:1.00;3.11:0.27:55:1.00;3.11:0.27:59:1.00;3.24:0.12:66:0.76;3.37:0.12:71:0.77;3.50:0.12:52:0.77;3.62:0.12:64:0.80;3.76:0.12:64:0.77;3.89:0.12:71:0.81;4.02:0.12:64:0.77;4.16:0.27:31:1.00;4.16:0.27:36:1.00;4.16:0.27:40:1.00;4.16:0.27:52:1.00;4.16:0.27:55:1.00;4.16:0.27:59:1.00;4.16:0.27:64:1.00;4.29:0.12:71:0.76;4.42:0.27:31:1.00;4.42:0.27:35:1.00;4.42:0.27:40:1.00;4.42:0.27:43:1.00;4.42:0.27:45:1.00;4.42:0.27:50:1.00;4.42:0.27:59:1.00;4.56:0.12:71:0.77;4.69:0.12:74:0.78;4.82:0.12:71:0.77;4.95:0.27:31:1.00;4.95:0.27:50:1.00;4.95:0.27:62:1.00;5.07:0.12:64:0.76;5.20:0.10:50:1.00;5.34:0.12:55:0.76;5.47:0.12:79:0.81;5.60:0.12:62:0.77;5.74:0.27:33:1.00;5.74:0.27:50:1.00;5.74:0.27:55:1.00;5.74:0.27:74:1.00;5.86:0.12:71:0.78;5.99:0.12:79:0.80;6.12:0.12:43:0.77;6.25:0.27:43:1.00;6.25:0.27:50:1.00;6.25:0.27:55:1.00;6.25:0.27:57:1.00;6.25:0.27:59:1.00;6.38:0.12:71:0.77;6.51:0.12:62:0.77;6.65:0.12:62:0.78;6.78:0.12:69:0.80;6.91:0.12:69:0.77;7.05:0.12:60:0.80;7.18:0.12:60:0.79;7.31:0.27:33:1.00;7.31:0.27:41:1.00;7.31:0.27:52:1.00;7.31:0.27:57:1.00;7.31:0.38:64:1.00;7.31:0.25:69:1.00;7.45:0.12:69:0.76;7.58:0.12:69:0.79;7.71:0.12:60:0.77;7.85:0.12:57:0.81;7.98:0.12:60:0.77;8.10:0.12:64:0.81;8.23:0.12:64:0.77;8.36:0.27:31:1.00;8.36:0.27:41:1.00;8.36:0.27:43:1.00;8.36:0.27:46:1.00;8.36:0.27:57:1.00;8.49:0.12:52:0.76;8.63:0.38:32:1.00;8.63:0.27:33:1.00;8.63:0.27:36:1.00;8.63:0.27:40:1.00;8.63:0.27:41:1.00;8.63:0.27:48:1.00;8.63:0.27:60:1.00;8.76:0.12:67:0.77;8.89:0.12:64:0.78;9.02:0.12:48:0.77;9.15:0.27:36:1.00;9.15:0.27:48:1.00;9.15:0.27:64:1.00;9.28:0.12:60:0.77;9.40:0.10:36:1.00;9.40:0.10:48:1.00;9.40:0.27:56:1.00;9.40:0.10:64:1.00;9.53:0.12:48:0.77;9.66:0.27:30:1.00;9.66:0.10:36:1.00;9.66:0.10:48:1.00;9.66:0.10:64:1.00;9.66:0.27:72:1.00;9.79:0.12:60:0.77;9.91:0.12:60:0.80;10.05:0.12:64:0.79;10.18:0.12:72:0.79;10.31:0.12:67:0.78;10.45:0.27:42:1.00;10.45:0.25:60:1.00;10.58:0.12:60:0.76;10.72:0.12:64:0.79;10.85:0.12:52:0.77;10.98:0.12:52:0.80;11.49:1.07:28:1.00;11.49:0.53:40:1.00;11.49:0.53:52:1.00;11.49:0.53:55:1.00;11.49:0.25:64:1.00;11.63:0.12:64:0.77;11.76:0.12:71:0.79;11.89:0.12:64:0.77;12.03:0.27:31:1.00;12.03:0.27:33:1.00;12.03:0.27:40:1.00;12.03:0.27:43:1.00;12.03:0.27:52:1.00;12.03:0.25:64:1.00;12.16:0.12:64:0.77;12.30:0.11:64:0.80;12.43:0.12:64:0.78;12.56:0.27:31:1.00;12.56:0.27:38:1.00;12.56:0.27:40:1.00;12.56:0.27:43:1.00;12.56:0.27:59:1.00;12.56:0.25:64:1.00;12.70:0.12:64:0.76;12.83:0.27:31:1.00;12.83:0.27:40:1.00;12.83:0.27:45:1.00;12.83:0.27:50:1.00;12.83:0.27:59:1.00;12.96:0.12:71:0.77;13.10:0.12:64:0.77;13.23:0.12:64:0.77;13.35:0.12:71:0.80;13.48:0.12:71:0.76;13.61:0.27:31:1.00;13.61:0.27:50:1.00;13.61:0.27:59:1.00;13.61:0.27:60:1.00;13.74:0.12:71:0.76;13.87:0.27:31:1.00;13.87:0.27:40:1.00;13.87:0.27:43:1.00;13.87:0.27:50:1.00;13.87:0.27:59:1.00;13.87:0.38:62:1.00;13.87:0.27:64:1.00;14.01:0.12:55:0.77;14.14:0.12:71:0.81;14.27:0.12:71:0.80;14.40:0.12:62:0.79;14.52:0.12:64:0.77;14.65:0.27:43:1.00;14.65:0.38:50:1.00;14.65:0.27:55:1.00;14.65:0.27:57:1.00;14.79:0.12:71:0.76;14.92:0.12:71:0.80;15.05:0.12:71:0.79;15.19:0.12:69:0.81;15.31:0.12:64:0.77;15.44:0.12:76:0.78;15.57:0.12:67:0.77;15.70:0.27:33:1.00;15.70:0.27:52:1.00;15.70:0.27:60:1.00;15.70:0.25:69:1.00;15.70:0.27:76:1.00;15.83:0.12:69:0.76;15.96:0.12:69:0.78;16.10:0.12:72:0.77;16.23:0.27:33:1.00;16.23:0.27:40:1.00;16.23:0.27:41:1.00;16.23:0.27:45:1.00;16.23:0.38:64:1.00;16.36:0.12:69:0.79;16.50:0.12:69:0.81;16.63:0.12:69:0.77;16.76:0.27:33:1.00;16.76:0.27:45:1.00;16.76:0.25:60:1.00;16.90:0.12:60:0.77;17.03:0.27:36:1.00;17.03:0.27:40:1.00;17.03:0.25:48:1.00;17.03:0.27:64:1.00;17.17:0.12:48:0.77;17.30:0.12:60:0.79;17.43:0.12:48:0.78;17.57:0.12:67:0.80;17.70:0.12:48:0.77;17.83:0.27:36:1.00;17.83:0.27:48:1.00;17.83:0.27:55:1.00;17.83:0.27:67:1.00;17.97:0.12:60:0.76;18.10:0.27:36:1.00;18.10:0.27:60:1.00;18.10:0.27:64:1.00;18.10:0.38:67:1.00;18.10:0.27:79:1.00;18.23:0.12:52:0.77;18.37:0.11:67:0.81;18.50:0.12:67:0.79;18.62:0.12:67:0.80;18.75:0.12:60:0.76;18.88:0.27:42:1.00;18.88:0.27:57:1.00;18.88:0.27:60:1.00;19.01:0.12:59:0.76;19.15:0.12:64:0.77;19.28:0.12:64:0.77;19.41:0.10:52:0.81";
         readonly List<List<BaseEntity>> pianoShows = new List<List<BaseEntity>>();
+        readonly Dictionary<List<BaseEntity>, string> pianoWhere = new Dictionary<List<BaseEntity>, string>();   // show -> zone id
+        readonly Dictionary<BaseEntity, PianoProfile> pianoBy = new Dictionary<BaseEntity, PianoProfile>();   // pianist -> his profile
         void PianoStart()
         {
-            Route("pianotest", CmdPianoTest, true); PianoUiStart();
-            if (!cfg.PianoSeeded.Contains("song3")) { cfg.PianoSeeded.Add("song3"); if (!cfg.PianoSongs.ContainsKey("song3")) cfg.PianoSongs["song3"] = new PianoSong { Lead = 0f, Notes = PianoSong3 }; SaveConfig(); }
-            if (!cfg.PianoSeeded.Contains("song4")) { cfg.PianoSeeded.Add("song4"); if (!cfg.PianoSongs.ContainsKey("song4")) cfg.PianoSongs["song4"] = new PianoSong { Vocals = "https://raw.githubusercontent.com/Dekoderss/BRICKcity/main/audio/song4-vocals-pad3.mp3", Lead = 3f, Notes = PianoSong4 }; SaveConfig(); }
+            PianoUiStart(); PianoMigrate();
+            if (!cfg.PianoSeeded.Contains("song3")) { cfg.PianoSeeded.Add("song3"); if (!cfg.PianoSongs.ContainsKey("song3")) cfg.PianoSongs["song3"] = new PianoSong { Lead = 0f, Notes = PianoSong3 }; foreach (var f in cfg.PianoProfiles) f.Songs.Add("song3"); SaveConfig(); }
+            if (!cfg.PianoSeeded.Contains("song4")) { cfg.PianoSeeded.Add("song4"); if (!cfg.PianoSongs.ContainsKey("song4")) cfg.PianoSongs["song4"] = new PianoSong { Vocals = "https://raw.githubusercontent.com/Dekoderss/BRICKcity/main/audio/song4-vocals-v2.mp3", Lead = 3f, Notes = PianoSong4 }; foreach (var f in cfg.PianoProfiles) f.Songs.Add("song4"); SaveConfig(); }
+            PianoSong s4; if (cfg.PianoSongs.TryGetValue("song4", out s4) && s4.Vocals.EndsWith("/song4-vocals-pad3.mp3")) { s4.Vocals = s4.Vocals.Replace("/song4-vocals-pad3.mp3", "/song4-vocals-v2.mp3"); s4.Notes = PianoSong4; SaveConfig(); }   // first song4 ran 3 s too long
             PianoSong r; if (cfg.PianoSongs.TryGetValue("rollcall1", out r) && r.Vocals.EndsWith("/rollcall1-vocals.mp3")) { r.Vocals = r.Vocals.Replace("/rollcall1-vocals.mp3", "/rollcall1-vocals-pad3.mp3"); r.Lead = 3f; SaveConfig(); }   // first build's link had no silence
         }
+        // first start with profiles: the old single pianist becomes profile 1 (every muster zone, every song)
+        void PianoMigrate()
+        {
+            if (cfg.PianoProfiles.Count > 0) return;
+            cfg.PianoProfiles.Add(new PianoProfile { Shown = cfg.PianoName, God = cfg.PianoGod, DropLoot = cfg.PianoDropLoot, Kit = cfg.PianoKit.ToList(), Outfit = cfg.PianoOutfit.ToList(), Songs = cfg.PianoSongs.Keys.ToList() });
+            SaveConfig();
+        }
         void PianoStop() { foreach (var show in pianoShows.ToList()) PianoEnd(show); }
-        void PianoEnd(List<BaseEntity> show) { foreach (var e in show) if (e != null && !e.IsDestroyed) e.Kill(); show.Clear(); pianoShows.Remove(show); }
+        void PianoEnd(List<BaseEntity> show) { foreach (var e in show) { pianoBy.Remove(e); if (e != null && !e.IsDestroyed) e.Kill(); } show.Clear(); pianoShows.Remove(show); pianoWhere.Remove(show); }
 
-        // roll call: the pianist plays a random song in every muster zone (zones: /zadmin, Players, Roll call = muster)
+        // a profile plays in its linked zones (none linked = every roll call muster zone), one pianist per zone at a time
+        List<ZoneDef> PianoZonesOf(PianoProfile f) { return zones.Where(z => ZoneReady(z) && (f.Zones.Count > 0 ? f.Zones.Contains(z.Id) : RollRole(z) == "muster")).ToList(); }
+        List<PianoSong> PianoSongsOf(PianoProfile f) { return f.Songs.Select(n => { PianoSong s; return cfg.PianoSongs.TryGetValue(n, out s) ? s : null; }).Where(s => s != null && (s.Notes != "" || s.Vocals != "")).ToList(); }
+        HashSet<string> PianoBusy() { return new HashSet<string>(pianoWhere.Values); }
+        int PianoRun(PianoProfile f, HashSet<string> busy)
+        {
+            var songs = PianoSongsOf(f); var n = 0; if (songs.Count == 0) return 0;
+            foreach (var z in PianoZonesOf(f))
+            {
+                if (!busy.Add(z.Id)) continue;
+                Vector3 at; float yaw; PianoSpot(f, z, out at, out yaw);
+                PianoShow(null, at, yaw, songs[UnityEngine.Random.Range(0, songs.Count)], f, z.Id); n++;
+            }
+            return n;
+        }
+        void PianoSpot(PianoProfile f, ZoneDef z, out Vector3 at, out float yaw)
+        {
+            string sp; var v = f.Spots.TryGetValue(z.Id, out sp) ? sp.Split(' ') : new string[0];
+            if (v.Length == 4) { at = new Vector3(Fl(v[0]), Fl(v[1]), Fl(v[2])); yaw = Fl(v[3]); return; }
+            RaycastHit g; at = z.Centre; yaw = UnityEngine.Random.Range(0f, 360f);
+            if (Physics.Raycast(at + Vector3.up * (z.SizeY / 2f + 2f), Vector3.down, out g, z.SizeY + 30f, GroundMask, QueryTriggerInteraction.Ignore)) at = g.point;
+        }
         void PianoRollCall(bool force = false)
         {
-            var songs = cfg.PianoSongs.Values.Where(x => x.On && (x.Notes != "" || x.Vocals != "")).ToList();
-            if ((!cfg.PianoAtRollCall && !force) || songs.Count == 0) return;
-            foreach (var z in zones.Where(z => ZoneReady(z) && RollRole(z) == "muster"))
+            if (!cfg.PianoAtRollCall && !force) return;
+            var busy = PianoBusy();
+            foreach (var f in cfg.PianoProfiles.Where(f => f.On && (f.AtRollCall || force))) PianoRun(f, busy);
+        }
+        // profiles with "every N minutes" also play between roll calls
+        void PianoTick60()
+        {
+            var now = Now();
+            foreach (var f in cfg.PianoProfiles.Where(f => f.On && f.EveryMin > 0))
             {
-                RaycastHit g; var at = z.Centre;
-                if (Physics.Raycast(at + Vector3.up * (z.SizeY / 2f + 2f), Vector3.down, out g, z.SizeY + 30f, GroundMask, QueryTriggerInteraction.Ignore)) at = g.point;
-                PianoShow(null, at, UnityEngine.Random.Range(0f, 360f), songs[UnityEngine.Random.Range(0, songs.Count)]);
+                if (f.Next == 0) f.Next = now + f.EveryMin * 60L;
+                else if (now >= f.Next) { f.Next = now + f.EveryMin * 60L; PianoRun(f, PianoBusy()); }
             }
         }
-        string PianoZonesText() { var n = zones.Where(z => ZoneReady(z) && RollRole(z) == "muster").Select(z => z.Name).ToArray(); return n.Length > 0 ? string.Join(", ", n) : "none yet: /zadmin, Players, Roll call = muster"; }
-        string PianoTimesText() { return "At every roll call: every " + cfg.RollCallHours + " h, next " + (rollEnd > 0 ? "now" : "in " + Dur(rollNext - Now())) + (cfg.PianoAtRollCall ? "" : " (turned off)"); }
-
-        void CmdPianoTest(BasePlayer p, string[] a)
+        string PianoZonesText(PianoProfile f) { var n = PianoZonesOf(f).Select(z => z.Name).ToArray(); return n.Length > 0 ? string.Join(", ", n) : f.Zones.Count > 0 ? "its zones are switched off" : "no muster zone yet (/zadmin, Players, Roll call = muster)"; }
+        string PianoTimesText(PianoProfile f)
         {
-            if (Arg(a, 0) == "copy") { PianoCopyKit(p); Msg(p, "Piano Man now wears and carries your inventory (" + cfg.PianoKit.Count + " items). /pianotest clearkit goes back to the outfit list."); return; }
-            if (Arg(a, 0) == "clearkit") { cfg.PianoKit.Clear(); SaveConfig(); Msg(p, "Piano Man uses the outfit list again."); return; }
-            PianoSong song; var name = Arg(a, 0, cfg.PianoSongs.Keys.FirstOrDefault() ?? "");
-            if (!cfg.PianoSongs.TryGetValue(name, out song)) { Msg(p, "PianoMan songs: " + string.Join(", ", cfg.PianoSongs.Keys.ToArray()) + ". Add them in /bca settings, PIANOMAN."); return; }
-            var fwd = p.eyes.HeadRay().direction; fwd.y = 0; fwd.Normalize();
-            Vector3 at; if (!LookPoint(p, 30f, out at)) at = p.transform.position + fwd * 3f;
-            PianoShow(p, at, YawOf(-fwd.x, -fwd.z), song);
+            var t = new List<string>();
+            if (f.AtRollCall && cfg.PianoAtRollCall) t.Add("roll call (next " + (rollEnd > 0 ? "now" : "in " + Dur(rollNext - Now())) + ")");
+            if (f.EveryMin > 0) t.Add("every " + f.EveryMin + " min" + (f.Next > 0 ? " (next in " + Dur(Math.Max(0, f.Next - Now())) + ")" : ""));
+            return !f.On ? "never (profile off)" : t.Count == 0 ? "only when you press PLAY" : string.Join(" and ", t.ToArray());
         }
 
         static string DeployPrefab(ItemDefinition def) { var d = def != null ? def.GetComponent<ItemModDeployable>() : null; return d != null ? d.entityPrefab.resourcePath : null; }
 
-        void PianoShow(BasePlayer admin, Vector3 at, float yaw, PianoSong song)
+        void PianoShow(BasePlayer admin, Vector3 at, float yaw, PianoSong song, PianoProfile prof, string zoneId = "")
         {
             var path = DeployPrefab(ItemManager.itemList.FirstOrDefault(i => i.shortname.Contains("piano") && DeployPrefab(i) != null));
             var piano = path != null ? GameManager.server.CreateEntity(path, at, Quaternion.Euler(0f, yaw, 0f)) as StaticInstrument : null;
             if (piano == null) { if (admin != null) Msg(admin, "Rust has no deployable piano item on this server."); else PrintWarning("Piano Man: no deployable piano item."); return; }
-            var show = new List<BaseEntity>(); pianoShows.Add(show);
+            var show = new List<BaseEntity>(); pianoShows.Add(show); if (zoneId != "") pianoWhere[show] = zoneId;
             piano.enableSaving = false; piano.Spawn(); show.Add(piano);
 
             DeployableBoomBox box = null;
@@ -7860,18 +7906,18 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             if (Physics.Raycast(start + Vector3.up * 5f, Vector3.down, out g, 15f, GroundMask, QueryTriggerInteraction.Ignore)) start = g.point;
             var body = GameManager.server.CreateEntity("assets/prefabs/player/player.prefab", start, Quaternion.identity) as BasePlayer;
             if (body == null) { PianoEnd(show); return; }
-            body.userID = FakeId("pianist" + pianoShows.Count + UnityEngine.Random.Range(0, 99999)); body.UserIDString = body.userID.ToString(); body.displayName = cfg.PianoName; body.enableSaving = false;
+            body.userID = FakeId("pianist" + pianoShows.Count + UnityEngine.Random.Range(0, 99999)); body.UserIDString = body.userID.ToString(); body.displayName = prof.Shown; body.enableSaving = false;
             body.Spawn(); if (body.IsSleeping()) body.EndSleeping(); BasePlayer.bots.Remove(body); body.InitializeHealth(100f, 100f);
-            show.Add(body);
-            if (cfg.PianoKit.Count > 0)
-                foreach (var k in cfg.PianoKit)
+            show.Add(body); pianoBy[body] = prof;
+            if (prof.Kit.Count > 0)
+                foreach (var k in prof.Kit)
                 {
                     var f = k.Split(':'); if (f.Length < 4) continue; int amt; ulong skin; int.TryParse(f[2], out amt); ulong.TryParse(f[3], out skin);
                     var it = ItemManager.CreateByName(f[1], Math.Max(1, amt), skin); if (it == null) continue;
                     var c = f[0] == "wear" ? body.inventory.containerWear : f[0] == "belt" ? body.inventory.containerBelt : body.inventory.containerMain;
                     if (!it.MoveToContainer(c)) it.Remove();
                 }
-            else foreach (var sn in cfg.PianoOutfit) { var it = ItemManager.CreateByName(sn); if (it != null && !it.MoveToContainer(body.inventory.containerWear)) it.Remove(); }
+            else foreach (var sn in prof.Outfit) { var it = ItemManager.CreateByName(sn); if (it != null && !it.MoveToContainer(body.inventory.containerWear)) it.Remove(); }
             body.SendNetworkUpdate();
 
             var length = notes == "" ? 60f : notes.Split(';').Where(n => n.Split(':').Length >= 4).Select(n => { var f = n.Split(':'); return Fl(f[0]) + Fl(f[1]); }).DefaultIfEmpty(0f).Max() + 1.5f;   // shortcut: a vocals-only song plays 60 s
@@ -7932,10 +7978,8 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
         // /bca settings, PIANOMAN: add, remove and edit songs (vocals link, piano notes from songs/to_notes.py)
         void PianoSettings(List<SetItem> list)
         {
-            list.Add(new SetItem { Key = "cfg.piano.where", Cat = "PIANOMAN", Label = "Plays in", Hint = "Roll call zones (muster). Change them in /zadmin, Players, Roll call.", Kind = "text", Def = "", Str = PianoZonesText, Put = s => { } });
-            list.Add(new SetItem { Key = "cfg.piano.when", Cat = "PIANOMAN", Label = "Plays when", Hint = "A random song each time. The schedule comes from roll call (ECONOMY tab).", Kind = "text", Def = "", Str = PianoTimesText, Put = s => { } });
-            list.Add(new SetItem { Key = "cfg.piano.kit", Cat = "PIANOMAN", Label = "His inventory", Hint = "Type /pianotest copy to give him everything you wear and carry (his loot if killed). /pianotest clearkit = outfit list.", Kind = "text", Def = "",
-                Str = () => cfg.PianoKit.Count == 0 ? "outfit list below" : cfg.PianoKit.Count + " items copied from an admin", Put = s => { } });
+            list.Add(new SetItem { Key = "cfg.piano.profiles", Cat = "PIANOMAN", Label = "Pianists", Hint = "Profiles, zones, looks and loot: /pianoman (or the Piano Man card in /bca).", Kind = "text", Def = "",
+                Str = () => string.Join(", ", cfg.PianoProfiles.Select(f => f.Name + (f.On ? "" : " (off)")).ToArray()), Put = s => { } });
             list.Add(new SetItem { Key = "cfg.piano.add", Cat = "PIANOMAN", Label = "Add song", Hint = "Type a name (no spaces) and press Enter. Then set its vocals link and notes.", Kind = "text", Str = () => "", Def = "",
                 Put = s => { var n = s.Trim().Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) cfg.PianoSongs[n] = new PianoSong(); } });
             list.Add(new SetItem { Key = "cfg.piano.remove", Cat = "PIANOMAN", Label = "Remove song", Hint = "Type a song's name and press Enter.", Kind = "text", Str = () => "", Def = "",
@@ -7943,7 +7987,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             foreach (var kv in cfg.PianoSongs.OrderBy(x => x.Key))
             {
                 var song = kv.Value; var name = kv.Key;
-                list.Add(new SetItem { Key = "cfg.piano." + name + ".vocals", Cat = "PIANOMAN", Label = name + ": vocals link", Hint = "Direct link to an mp3 the boombox plays. Empty = piano only.  Test: /pianotest " + name, Kind = "text", Def = "",
+                list.Add(new SetItem { Key = "cfg.piano." + name + ".vocals", Cat = "PIANOMAN", Label = name + ": vocals link", Hint = "Direct link to an mp3 the boombox plays. Empty = piano only.  Test: PLAY HERE in /pianoman, " + name, Kind = "text", Def = "",
                     Str = () => song.Vocals, Put = s => song.Vocals = s.Trim() });
                 list.Add(new SetItem { Key = "cfg.piano." + name + ".lead", Cat = "PIANOMAN", Label = name + ": silence before vocals", Hint = "Seconds of silence at the start of the mp3. The piano starts after this.", Kind = "float", Unit = "s", Def = "3", Max = 30,
                     Num = () => song.Lead, Put = s => song.Lead = float.Parse(s, CultureInfo.InvariantCulture) });
@@ -7958,11 +8002,6 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
         // a scrollable grid of every item. Clicking an item puts a stack of the chosen amount in the tray; the admin drags it
         // to any slot of their own inventory and the tray slot refills. (Rust menus can't drop onto inventory slots themselves,
         // so the tray is what makes real drag and drop work.) Then SAVE ME AS HIS KIT copies what the admin wears and carries.
-        partial class Cfg
-        {
-            public string PianoName = "Pianist";
-            public bool PianoGod = true, PianoDropLoot = true;
-        }
         class PmDress
         {
             public StorageContainer Box; public bool Filling, Testing;
@@ -7975,9 +8014,14 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             PmAcc = "0.808 0.376 0.208 1", PmGood = "0.553 0.651 0.322 1", PmRed = "0.69 0.235 0.18 1", PmText = "0.906 0.878 0.82 1", PmDim = "0.62 0.596 0.553 1", PmBtn = "0.2 0.188 0.173 1", PmBox = "0.035 0.035 0.035 1";
         static readonly string[] PmCats = { "ALL", "HIS KIT", "ATTIRE", "WEAPON", "AMMO", "TOOL", "MEDICAL", "FOOD", "RESOURCES", "COMPONENT", "CONSTRUCT", "ITEMS", "ELECTRICAL", "TRAPS", "FUN", "MISC" };
 
-        bool IsPianist(BaseEntity e) { return e is BasePlayer && pianoShows.Any(s => s.Contains(e)); }
-        object PianoDamage(BaseCombatEntity ent) { return cfg.PianoGod && IsPianist(ent) ? (object)true : null; }
-        void PianoDeath(BasePlayer p) { if (!cfg.PianoDropLoot && IsPianist(p)) p.inventory.Strip(); }
+        readonly Dictionary<ulong, int> pmSel = new Dictionary<ulong, int>();   // admin -> selected profile
+        PianoProfile Prof(BasePlayer p)
+        {
+            if (cfg.PianoProfiles.Count == 0) { cfg.PianoProfiles.Add(new PianoProfile { Songs = cfg.PianoSongs.Keys.ToList() }); SaveConfig(); }
+            int i; pmSel.TryGetValue(p.userID, out i); i = Mathf.Clamp(i, 0, cfg.PianoProfiles.Count - 1); pmSel[p.userID] = i; return cfg.PianoProfiles[i];
+        }
+        object PianoDamage(BaseCombatEntity ent) { PianoProfile f; return ent != null && pianoBy.TryGetValue(ent, out f) && f.God ? (object)true : null; }
+        void PianoDeath(BasePlayer p) { PianoProfile f; if (pianoBy.TryGetValue(p, out f) && !f.DropLoot) p.inventory.Strip(); }
 
         void PianoUiStart() { Route("pianoman", CmdPianoMan, true); }
         void PianoUiStop()
@@ -7988,43 +8032,77 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
 
         void PianoCopyKit(BasePlayer p)
         {
-            cfg.PianoKit.Clear();
+            var f = Prof(p); f.Kit.Clear();
             foreach (var c in new[] { "wear", "belt", "main" })
-                foreach (var it in PmCont(p, c).itemList) cfg.PianoKit.Add(c + ":" + it.info.shortname + ":" + it.amount + ":" + it.skin);
+                foreach (var it in PmCont(p, c).itemList) f.Kit.Add(c + ":" + it.info.shortname + ":" + it.amount + ":" + it.skin);
             SaveConfig();
         }
         static ItemContainer PmCont(BasePlayer p, string c) { return c == "wear" ? p.inventory.containerWear : c == "belt" ? p.inventory.containerBelt : p.inventory.containerMain; }
-        // his kit as (container, shortname, amount, skin); the outfit list when no kit was saved
-        List<string[]> PmKit() { return cfg.PianoKit.Count > 0 ? cfg.PianoKit.Select(k => k.Split(':')).Where(f => f.Length >= 4).ToList() : cfg.PianoOutfit.Select(s => new[] { "wear", s, "1", "0" }).ToList(); }
+        // a profile's kit as (container, shortname, amount, skin); the outfit list when no kit was saved
+        static List<string[]> PmKit(PianoProfile f) { return f.Kit.Count > 0 ? f.Kit.Select(k => k.Split(':')).Where(x => x.Length >= 4).ToList() : f.Outfit.Select(s => new[] { "wear", s, "1", "0" }).ToList(); }
 
         void CmdPianoMan(BasePlayer p, string[] a)
         {
             var w = Arg(a, 0); string sure; pmSure.TryGetValue(p.userID, out sure); pmSure.Remove(p.userID);
             if (w == "d") { CmdPmDress(p, a.Skip(1).ToArray()); return; }
+            var f = Prof(p);
             switch (w)
             {
                 case "back": CuiHelper.DestroyUi(p, "bcp.pm"); Open(p, "hub_admin"); return;
-                case "close": CuiHelper.DestroyUi(p, "bcp.pm"); return;
+                case "psel": { int i; if (int.TryParse(Arg(a, 1), out i)) pmSel[p.userID] = i; break; }
+                case "pnew": cfg.PianoProfiles.Add(new PianoProfile { Name = PmFreeName("Pianist"), Songs = cfg.PianoSongs.Keys.ToList() }); pmSel[p.userID] = cfg.PianoProfiles.Count - 1; SaveConfig(); break;
+                case "pdup":
+                {
+                    var c = JsonConvert.DeserializeObject<PianoProfile>(JsonConvert.SerializeObject(f)); c.Name = PmFreeName(f.Name + " copy"); c.Next = 0;
+                    cfg.PianoProfiles.Add(c); pmSel[p.userID] = cfg.PianoProfiles.Count - 1; SaveConfig(); break;
+                }
+                case "pdel":
+                    if (cfg.PianoProfiles.Count <= 1) Msg(p, "Keep at least one pianist. Switch it off instead.");
+                    else if (sure == "pdel") { cfg.PianoProfiles.Remove(f); SaveConfig(); } else pmSure[p.userID] = "pdel";
+                    break;
+                case "pname": { var n = Rest(a, 1); if (n != "") { f.Name = PmFreeName(n.Length > 24 ? n.Substring(0, 24) : n, f); SaveConfig(); } break; }
+                case "shown": { var n = Rest(a, 1); if (n != "") { f.Shown = n.Length > 32 ? n.Substring(0, 32) : n; SaveConfig(); } break; }
                 case "tog":
-                    if (Arg(a, 1) == "roll") cfg.PianoAtRollCall = !cfg.PianoAtRollCall;
-                    if (Arg(a, 1) == "god") cfg.PianoGod = !cfg.PianoGod;
-                    if (Arg(a, 1) == "drop") cfg.PianoDropLoot = !cfg.PianoDropLoot;
+                    switch (Arg(a, 1))
+                    {
+                        case "on": f.On = !f.On; break;
+                        case "roll": f.AtRollCall = !f.AtRollCall; break;
+                        case "god": f.God = !f.God; break;
+                        case "drop": f.DropLoot = !f.DropLoot; break;
+                        case "master": cfg.PianoAtRollCall = !cfg.PianoAtRollCall; break;
+                    }
                     SaveConfig(); break;
-                case "name": { var n = Rest(a, 1); if (n != "") { cfg.PianoName = n.Length > 32 ? n.Substring(0, 32) : n; SaveConfig(); } break; }
-                case "play": PmPlayHere(p, Arg(a, 1)); break;
-                case "rollnow": PianoRollCall(true); Msg(p, "Piano Man walks up in every roll call (muster) zone now."); break;
+                case "every": { int d; if (int.TryParse(Arg(a, 1), out d)) { f.EveryMin = Mathf.Clamp(f.EveryMin + d, 0, 600); f.Next = 0; SaveConfig(); } break; }
+                case "zone": { var id = Arg(a, 1); if (!f.Zones.Remove(id) && zones.Any(z => z.Id == id)) f.Zones.Add(id); SaveConfig(); break; }
+                case "spot":
+                {
+                    if (Arg(a, 1) == "clear") { f.Spots.Remove(Arg(a, 2)); SaveConfig(); break; }
+                    var fwd = p.eyes.HeadRay().direction; fwd.y = 0; fwd.Normalize();
+                    Vector3 at; if (!LookPoint(p, 30f, out at)) at = p.transform.position + fwd * 3f;
+                    var z = ZonesAt(at).Where(x => !x.Auto).OrderBy(x => f.Zones.Contains(x.Id) ? 0 : 1).FirstOrDefault();
+                    if (z == null) { Msg(p, "Look at a spot inside a zone (zones: /zadmin)."); break; }
+                    f.Spots[z.Id] = F(at.x) + " " + F(at.y) + " " + F(at.z) + " " + F(YawOf(-fwd.x, -fwd.z));
+                    if (f.Zones.Count > 0 && !f.Zones.Contains(z.Id)) f.Zones.Add(z.Id);
+                    SaveConfig(); Msg(p, f.Name + " now plays at that spot in " + z.Name + ", facing you."); break;
+                }
+                case "play": PmPlayHere(p, f, Arg(a, 1)); break;
+                case "playzones": { var n = PianoRun(f, PianoBusy()); Msg(p, n > 0 ? f.Name + " walks up in " + n + " zone" + (n == 1 ? "" : "s") + " now." : f.Name + " has no free zone or no song to play."); break; }
+                case "rollnow": PianoRollCall(true); Msg(p, "Every pianist that is on walks up in his zones now."); break;
                 case "stop": PianoStop(); Msg(p, "Every Piano Man show stopped."); break;
-                case "add": { var n = Rest(a, 1).Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) { cfg.PianoSongs[n] = new PianoSong(); SaveConfig(); } break; }
-                case "del": if (sure == "del " + Arg(a, 1)) { cfg.PianoSongs.Remove(Arg(a, 1)); SaveConfig(); } else pmSure[p.userID] = "del " + Arg(a, 1); break;
-                case "on": { var s = PmSong(a); if (s != null) { s.On = !s.On; SaveConfig(); } break; }
+                case "add": { var n = Rest(a, 1).Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) { cfg.PianoSongs[n] = new PianoSong(); f.Songs.Add(n); SaveConfig(); } break; }
+                case "del":
+                    if (sure == "del " + Arg(a, 1)) { cfg.PianoSongs.Remove(Arg(a, 1)); foreach (var x in cfg.PianoProfiles) x.Songs.Remove(Arg(a, 1)); SaveConfig(); }
+                    else pmSure[p.userID] = "del " + Arg(a, 1);
+                    break;
+                case "song": { var n = Arg(a, 1); if (!f.Songs.Remove(n) && cfg.PianoSongs.ContainsKey(n)) f.Songs.Add(n); SaveConfig(); break; }
                 case "link": { var s = PmSong(a); if (s != null) { s.Vocals = Rest(a, 2); SaveConfig(); } break; }
                 case "lead": { var s = PmSong(a); float d; if (s != null && float.TryParse(Arg(a, 2), NumberStyles.Float, CultureInfo.InvariantCulture, out d)) { s.Lead = Mathf.Clamp(s.Lead + d, 0f, 30f); SaveConfig(); } break; }
                 case "kit":
                     switch (Arg(a, 1))
                     {
-                        case "copy": PianoCopyKit(p); Msg(p, "Saved: Piano Man now wears and carries what you have on you (" + cfg.PianoKit.Count + " items)."); break;
-                        case "clear": if (sure == "kitclear") { cfg.PianoKit.Clear(); SaveConfig(); } else pmSure[p.userID] = "kitclear"; break;
-                        case "load": PmLoadKit(p); break;
+                        case "copy": PianoCopyKit(p); Msg(p, "Saved: " + f.Name + " now wears and carries what you have on you (" + f.Kit.Count + " items)."); break;
+                        case "clear": if (sure == "kitclear") { f.Kit.Clear(); SaveConfig(); } else pmSure[p.userID] = "kitclear"; break;
+                        case "load": PmLoadKit(p, f); break;
                         case "empty": if (sure == "empty") p.inventory.Strip(); else pmSure[p.userID] = "empty"; break;
                     }
                     break;
@@ -8033,107 +8111,156 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             CloseTop(p); CuiHelper.DestroyUi(p, "bcp.settings"); PmDraw(p);
         }
         PianoSong PmSong(string[] a) { PianoSong s; return cfg.PianoSongs.TryGetValue(Arg(a, 1), out s) ? s : null; }
-
-        void PmPlayHere(BasePlayer p, string name)
+        string PmFreeName(string n, PianoProfile self = null)
         {
-            var songs = cfg.PianoSongs.Where(x => x.Value.On && (x.Value.Notes != "" || x.Value.Vocals != "")).Select(x => x.Value).ToList();
-            PianoSong song; if (!cfg.PianoSongs.TryGetValue(name, out song)) song = songs.Count > 0 ? songs[UnityEngine.Random.Range(0, songs.Count)] : null;
-            if (song == null) { Msg(p, "No songs yet. Add one in the SONGS list."); return; }
-            var fwd = p.eyes.HeadRay().direction; fwd.y = 0; fwd.Normalize();
-            Vector3 at; if (!LookPoint(p, 30f, out at)) at = p.transform.position + fwd * 3f;
-            PianoShow(p, at, YawOf(-fwd.x, -fwd.z), song);
+            n = n.Trim(); var name = n; var i = 2;
+            while (cfg.PianoProfiles.Any(x => x != self && x.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) name = n + " " + i++;
+            return name;
         }
 
-        void PmLoadKit(BasePlayer p)
+        void PmPlayHere(BasePlayer p, PianoProfile f, string name)
+        {
+            var songs = PianoSongsOf(f);
+            PianoSong song; if (!cfg.PianoSongs.TryGetValue(name, out song)) song = songs.Count > 0 ? songs[UnityEngine.Random.Range(0, songs.Count)] : null;
+            if (song == null) { Msg(p, f.Name + " has no songs. Switch some on in SONGS."); return; }
+            var fwd = p.eyes.HeadRay().direction; fwd.y = 0; fwd.Normalize();
+            Vector3 at; if (!LookPoint(p, 30f, out at)) at = p.transform.position + fwd * 3f;
+            PianoShow(p, at, YawOf(-fwd.x, -fwd.z), song, f);
+        }
+
+        void PmLoadKit(BasePlayer p, PianoProfile f)
         {
             if (p.inventory.containerWear.itemList.Count + p.inventory.containerBelt.itemList.Count + p.inventory.containerMain.itemList.Count > 0)
             { Msg(p, "Empty your inventory first (EMPTY MY INVENTORY), so nothing of yours gets lost."); return; }
-            foreach (var f in PmKit())
+            foreach (var k in PmKit(f))
             {
-                int amt; ulong skin; int.TryParse(f[2], out amt); ulong.TryParse(f[3], out skin);
-                var it = ItemManager.CreateByName(f[1], Math.Max(1, amt), skin); if (it == null) continue;
-                if (!it.MoveToContainer(PmCont(p, f[0])) && !it.MoveToContainer(p.inventory.containerMain)) it.Remove();
+                int amt; ulong skin; int.TryParse(k[2], out amt); ulong.TryParse(k[3], out skin);
+                var it = ItemManager.CreateByName(k[1], Math.Max(1, amt), skin); if (it == null) continue;
+                if (!it.MoveToContainer(PmCont(p, k[0])) && !it.MoveToContainer(p.inventory.containerMain)) it.Remove();
             }
-            Msg(p, "You now wear and carry Piano Man's kit. Change it, then SAVE ME AS HIS KIT.");
+            Msg(p, "You now wear and carry " + f.Name + "'s kit. Change it, then SAVE WHAT I WEAR AS HIS KIT.");
         }
 
-        // ---------- the Piano Man window
+        // ---------- the Piano Man window: profile tabs, then PIANIST | ZONES | SONGS | LOOK & LOOT
         void PmDraw(BasePlayer p)
         {
             string sure; pmSure.TryGetValue(p.userID, out sure);
+            var f = Prof(p); int sel; pmSel.TryGetValue(p.userID, out sel);
             var o = new List<string>();
             o.Add(E("bcp.pm", "Overlay", "{\"type\":\"UnityEngine.UI.Image\",\"color\":\"0 0 0 0.72\",\"material\":\"assets/content/ui/uibackgroundblur.mat\"}," + Full() + ",{\"type\":\"NeedsCursor\"},{\"type\":\"NeedsKeyboard\"}"));
-            o.Add(E("bcp.pm.w", "bcp.pm", Img(PmBg) + ",{\"type\":\"RectTransform\",\"anchormin\":\"0.5 0.5\",\"anchormax\":\"0.5 0.5\",\"offsetmin\":\"-500 -300\",\"offsetmax\":\"500 300\"},{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"0 0 0 0.6\",\"distance\":\"2 -2\"}"));
-            o.Add(E("bcp.pm.hd", "bcp.pm.w", Img(PmHead) + "," + Rt(0, 0, 1000, 64)));
-            o.Add(E("bcp.pm.hd.a", "bcp.pm.hd", Img(PmAcc) + "," + Rt(0, 0, 5, 64)));
-            o.Add(E("bcp.pm.hd.l", "bcp.pm.hd", Img("1 1 1 0.05") + "," + Rt(0, 63, 1000, 64)));
-            o.Add(E("bcp.pm.hd.t", "bcp.pm.hd", Tx("PIANO MAN", 28, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(22, 2, 400, 42)));
-            o.Add(E("bcp.pm.hd.s", "bcp.pm.hd", Tx("The roll call pianist: when and where he plays, his songs, what he wears and drops.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 40, 700, 58)));
-            Button(o, "bcp.pm.back", "bcp.pm.hd", 850, 15, 980, 49, "bcp.c pianoman back", PmBtn, "<  BACK", 13, PmText);
+            o.Add(E("bcp.pm.w", "bcp.pm", Img(PmBg) + ",{\"type\":\"RectTransform\",\"anchormin\":\"0.5 0.5\",\"anchormax\":\"0.5 0.5\",\"offsetmin\":\"-600 -330\",\"offsetmax\":\"600 330\"},{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"0 0 0 0.6\",\"distance\":\"2 -2\"}"));
+            o.Add(E("bcp.pm.hd", "bcp.pm.w", Img(PmHead) + "," + Rt(0, 0, 1200, 60)));
+            o.Add(E("bcp.pm.hd.a", "bcp.pm.hd", Img(PmAcc) + "," + Rt(0, 0, 5, 60)));
+            o.Add(E("bcp.pm.hd.l", "bcp.pm.hd", Img("1 1 1 0.05") + "," + Rt(0, 59, 1200, 60)));
+            o.Add(E("bcp.pm.hd.t", "bcp.pm.hd", Tx("PIANO MAN", 26, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(22, 2, 300, 40)));
+            o.Add(E("bcp.pm.hd.s", "bcp.pm.hd", Tx("Pianists for roll call and more: who plays, where, when, what he wears and drops.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 38, 600, 56)));
+            var master = cfg.PianoAtRollCall;
+            Button(o, "bcp.pm.master", "bcp.pm.hd", 700, 14, 900, 46, "bcp.c pianoman tog master", master ? "0.27 0.31 0.16 1" : "0.3 0.12 0.1 1", master ? "ROLL CALL SHOWS: ON" : "ROLL CALL SHOWS: OFF", 11, master ? "0.88 0.95 0.75 1" : "1 0.75 0.7 1");
+            Button(o, "bcp.pm.stop", "bcp.pm.hd", 908, 14, 1040, 46, "bcp.c pianoman stop", PmBtn, "STOP ALL SHOWS (" + pianoShows.Count + ")", 10, PmText);
+            Button(o, "bcp.pm.back", "bcp.pm.hd", 1048, 14, 1180, 46, "bcp.c pianoman back", PmBtn, "<  BACK", 13, PmText);
 
-            // left: the show
-            PmCardBg(o, "bcp.pm.c1", 16, 76, 330, 586, "THE SHOW");
-            PmToggle(o, "bcp.pm.c1", 0, "Plays at roll call", "Walks up in every muster zone when roll call starts.", cfg.PianoAtRollCall, "roll");
-            PmToggle(o, "bcp.pm.c1", 1, "Can't be hurt", "Prisoners can't shoot or punch him.", cfg.PianoGod, "god");
-            PmToggle(o, "bcp.pm.c1", 2, "Drops his loot", "If he is killed his kit drops as loot.", cfg.PianoDropLoot, "drop");
-            o.Add(E("bcp.pm.c1.nl", "bcp.pm.c1", Tx("Name over his head", 12, PmText) + "," + Rt(14, 206, 300, 222)));
-            o.Add(E("bcp.pm.c1.nb", "bcp.pm.c1", Img(PmBox) + ",{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"1 1 1 0.08\",\"distance\":\"1 -1\"}," + Rt(14, 224, 300, 250)));
-            o.Add(E("bcp.pm.c1.ni", "bcp.pm.c1.nb", PmInput(cfg.PianoName, "bcp.c pianoman name", 13, "MiddleLeft", 32) + "," + Rt(8, 0, 280, 26)));
-            var muster = zones.Count(z => ZoneReady(z) && RollRole(z) == "muster");
-            var rot = cfg.PianoSongs.Values.Count(s => s.On && (s.Notes != "" || s.Vocals != ""));
-            var info = "<color=#9e9888>Plays in</color>   " + PianoZonesText() + "\n" +
-                       "<color=#9e9888>Next roll call</color>   " + (rollEnd > 0 ? "NOW" : "in " + Dur(rollNext - Now())) + "  (every " + cfg.RollCallHours + " h)\n" +
-                       "<color=#9e9888>Songs in rotation</color>   " + rot + " of " + cfg.PianoSongs.Count + "  (random each time)\n" +
-                       "<color=#9e9888>Shows running now</color>   " + pianoShows.Count;
-            o.Add(E("bcp.pm.c1.ib", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 262, 300, 368)));
-            o.Add(E("bcp.pm.c1.it", "bcp.pm.c1.ib", Tx(info, 11, PmText, "UpperLeft", "robotocondensed-regular.ttf") + ",{\"type\":\"RectTransform\",\"anchormin\":\"0 0\",\"anchormax\":\"1 1\",\"offsetmin\":\"10 6\",\"offsetmax\":\"-8 -8\"}"));
-            o.Add(E("bcp.pm.c1.zh", "bcp.pm.c1", Tx(muster == 0 ? "No muster zone yet: /zadmin, pick a zone, Players, Roll call = muster." : "Roll call zones and times are set in /zadmin and the ECONOMY settings.", 10, muster == 0 ? "1 0.6 0.45 1" : PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 372, 300, 400)));
-            Button(o, "bcp.pm.play", "bcp.pm.c1", 14, 408, 300, 440, "bcp.c pianoman play", PmAcc, "PLAY HERE NOW  (random song, where you look)", 11, "0.08 0.05 0.03 1");
-            Button(o, "bcp.pm.roll", "bcp.pm.c1", 14, 446, 300, 478, "bcp.c pianoman rollnow", PmBtn, "PLAY IN EVERY ROLL CALL ZONE NOW", 11, PmText);
-            Button(o, "bcp.pm.stop", "bcp.pm.c1", 14, 484, 300, 516, "bcp.c pianoman stop", "0.3 0.12 0.1 1", "STOP ALL SHOWS", 11, "1 0.75 0.7 1");
+            // profile tabs
+            for (int i = 0; i < cfg.PianoProfiles.Count && i < 7; i++)
+            {
+                var x = cfg.PianoProfiles[i]; var on = i == sel; float x0 = 16 + i * 150;
+                Button(o, "bcp.pm.tab" + i, "bcp.pm.w", x0, 70, x0 + 144, 102, "bcp.c pianoman psel " + i, on ? PmAcc : PmCard, "", 11, PmText);
+                o.Add(E("bcp.pm.tab" + i + ".d", "bcp.pm.tab" + i, Img(x.On ? PmGood : "1 1 1 0.2") + "," + Rt(10, 13, 16, 19)));
+                o.Add(E("bcp.pm.tab" + i + ".t", "bcp.pm.tab" + i, Tx(x.Name.ToUpperInvariant(), 12, on ? "0.08 0.05 0.03 1" : PmText, "MiddleLeft") + "," + Rt(24, 0, 140, 32)));
+            }
+            if (cfg.PianoProfiles.Count < 7) { float x0 = 16 + cfg.PianoProfiles.Count * 150; Button(o, "bcp.pm.tabnew", "bcp.pm.w", x0, 70, x0 + 144, 102, "bcp.c pianoman pnew", "0 0 0 0.3", "+  NEW PIANIST", 11, PmDim); }
 
-            // middle: songs
-            PmCardBg(o, "bcp.pm.c2", 342, 76, 668, 586, "SONGS");
-            o.Add(E("bcp.pm.c2.ab", "bcp.pm.c2", Img(PmBox) + ",{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"1 1 1 0.08\",\"distance\":\"1 -1\"}," + Rt(14, 44, 312, 70)));
-            o.Add(E("bcp.pm.c2.ap", "bcp.pm.c2.ab", Tx("+ new song: type a name, Enter", 11, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(8, 0, 290, 26)));
-            o.Add(E("bcp.pm.c2.ai", "bcp.pm.c2.ab", PmInput("", "bcp.c pianoman add", 12, "MiddleLeft", 40) + "," + Rt(8, 0, 290, 26)));
-            var songs = cfg.PianoSongs.OrderBy(x => x.Key).ToList(); float rowH = 100, ch = Math.Max(424, songs.Count * rowH + 6);
-            o.Add(E("bcp.pm.sl", "bcp.pm.c2", Img("0 0 0 0.25") + "," + PmScroll(ch) + "," + Rt(14, 78, 312, 500)));
+            // PIANIST: this profile
+            PmCardBg(o, "bcp.pm.c1", 16, 112, 306, 646, "PIANIST");
+            PmField(o, "bcp.pm.c1.pn", "bcp.pm.c1", 42, "Profile name (only admins see it)", f.Name, "bcp.c pianoman pname", 24);
+            PmField(o, "bcp.pm.c1.sn", "bcp.pm.c1", 86, "Name over his head", f.Shown, "bcp.c pianoman shown", 32);
+            PmToggle(o, "bcp.pm.c1", 0, 132, "This pianist is on", "Off = he never shows up by himself.", f.On, "on");
+            PmToggle(o, "bcp.pm.c1", 1, 178, "Plays at roll call", "In his zones, when roll call starts.", f.AtRollCall, "roll");
+            PmToggle(o, "bcp.pm.c1", 2, 224, "Can't be hurt", "Prisoners can't shoot or punch him.", f.God, "god");
+            PmToggle(o, "bcp.pm.c1", 3, 270, "Drops his loot", "If he is killed his kit drops.", f.DropLoot, "drop");
+            o.Add(E("bcp.pm.c1.ev", "bcp.pm.c1", Img("0 0 0 0.2") + "," + Rt(14, 318, 276, 358)));
+            o.Add(E("bcp.pm.c1.ev.l", "bcp.pm.c1.ev", Tx("Also plays every", 12, PmText) + "," + Rt(10, 4, 140, 22)));
+            o.Add(E("bcp.pm.c1.ev.h", "bcp.pm.c1.ev", Tx("between roll calls (0 = off)", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 22, 140, 38)));
+            Button(o, "bcp.pm.c1.ev.m", "bcp.pm.c1.ev", 142, 9, 166, 33, "bcp.c pianoman every " + (f.EveryMin > 60 ? -30 : -5), PmBtn, "-", 14, PmText);
+            o.Add(E("bcp.pm.c1.ev.v", "bcp.pm.c1.ev", Tx(f.EveryMin == 0 ? "OFF" : f.EveryMin + " min", 12, f.EveryMin == 0 ? PmDim : PmText, "MiddleCenter") + "," + Rt(166, 9, 230, 33)));
+            Button(o, "bcp.pm.c1.ev.p", "bcp.pm.c1.ev", 230, 9, 254, 33, "bcp.c pianoman every " + (f.EveryMin >= 60 ? 30 : 5), PmBtn, "+", 14, PmText);
+            var info = "<color=#9e9888>Plays in</color>  " + PianoZonesText(f) + "\n<color=#9e9888>Plays at</color>  " + PianoTimesText(f) + "\n<color=#9e9888>Songs</color>  " + PianoSongsOf(f).Count + " (a random one each time)";
+            o.Add(E("bcp.pm.c1.ib", "bcp.pm.c1", Img("0 0 0 0.35") + "," + Rt(14, 362, 276, 420)));
+            o.Add(E("bcp.pm.c1.it", "bcp.pm.c1.ib", Tx(info, 10, PmText, "UpperLeft", "robotocondensed-regular.ttf") + ",{\"type\":\"RectTransform\",\"anchormin\":\"0 0\",\"anchormax\":\"1 1\",\"offsetmin\":\"8 4\",\"offsetmax\":\"-6 -6\"}"));
+            Button(o, "bcp.pm.play", "bcp.pm.c1", 14, 426, 276, 454, "bcp.c pianoman play", PmAcc, "PLAY HERE NOW (where you look)", 11, "0.08 0.05 0.03 1");
+            Button(o, "bcp.pm.pz", "bcp.pm.c1", 14, 458, 276, 486, "bcp.c pianoman playzones", PmBtn, "PLAY IN HIS ZONES NOW", 11, PmText);
+            Button(o, "bcp.pm.dup", "bcp.pm.c1", 14, 490, 143, 518, "bcp.c pianoman pdup", PmBtn, "DUPLICATE", 10, PmText);
+            Button(o, "bcp.pm.del", "bcp.pm.c1", 147, 490, 276, 518, "bcp.c pianoman pdel", sure == "pdel" ? PmRed : PmBtn, sure == "pdel" ? "SURE? CLICK AGAIN" : "DELETE PIANIST", 10, PmText);
+
+            // ZONES: link this profile to zones, optional fixed spot per zone
+            PmCardBg(o, "bcp.pm.c2", 318, 112, 598, 646, "ZONES");
+            o.Add(E("bcp.pm.c2.s", "bcp.pm.c2", Tx(f.Zones.Count == 0 ? "None linked: he plays in every roll call muster zone." : f.Zones.Count + " linked: he plays only there.", 10, f.Zones.Count == 0 ? "1 0.72 0.45 1" : PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 40, 270, 56)));
+            var zl = zones.Where(z => !z.Auto).OrderByDescending(z => f.Zones.Contains(z.Id)).ThenBy(z => z.Name).ToList(); float zh = 44, zc = Math.Max(340, zl.Count * zh + 4);
+            o.Add(E("bcp.pm.zl", "bcp.pm.c2", Img("0 0 0 0.25") + "," + PmScroll(zc) + "," + Rt(14, 60, 270, 400)));
+            for (int i = 0; i < zl.Count; i++)
+            {
+                var z = zl[i]; var n = "bcp.pm.zl.r" + i; float y = 2 + i * zh; var linked = f.Zones.Contains(z.Id); var spot = f.Spots.ContainsKey(z.Id);
+                var role = RollRole(z); var others = cfg.PianoProfiles.Where(x => x != f && x.Zones.Contains(z.Id)).Select(x => x.Name).ToArray();
+                o.Add(E(n, "bcp.pm.zl", Img(i % 2 == 0 ? PmCard : PmCard2) + "," + Rt(2, y, 246, y + zh - 4)));
+                o.Add(E(n + ".bar", n, Img(linked ? PmGood : "1 1 1 0.08") + "," + Rt(0, 0, 3, zh - 4)));
+                o.Add(E(n + ".n", n, Tx(z.Name + (ZoneReady(z) ? "" : "  (off)"), 12, ZoneReady(z) ? PmText : PmDim) + "," + Rt(10, 2, 160, 20)));
+                o.Add(E(n + ".i", n, Tx((role == "muster" ? "muster" : role == "checked" ? "checked" : z.Type) + (spot ? "  -  own spot" : "") + (others.Length > 0 ? "  -  also " + string.Join(", ", others) : ""), 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 20, 160, 38)));
+                if (spot) Button(o, n + ".sp", n, 162, 8, 190, 32, "bcp.c pianoman spot clear " + z.Id, "0.3 0.12 0.1 1", "X", 10, "1 0.75 0.7 1");
+                Button(o, n + ".l", n, 194, 8, 240, 32, "bcp.c pianoman zone " + z.Id, linked ? PmGood : PmBtn, linked ? "LINKED" : "LINK", 9, linked ? "0.06 0.08 0.03 1" : PmText);
+            }
+            if (zl.Count == 0) o.Add(E("bcp.pm.zl.none", "bcp.pm.zl", Tx("No zones yet: make them in /zadmin.", 11, PmDim, "MiddleCenter") + "," + Rt(0, 10, 256, 40)));
+            Button(o, "bcp.pm.spot", "bcp.pm.c2", 14, 406, 270, 434, "bcp.c pianoman spot set", PmAcc, "SET HIS SPOT WHERE I LOOK", 11, "0.08 0.05 0.03 1");
+            o.Add(E("bcp.pm.c2.h", "bcp.pm.c2", Tx("Without a spot he plays in the middle of the zone, facing a random way. With a spot he plays right there, facing where you stood. X removes a spot.", 9, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 438, 270, 476)));
+            Button(o, "bcp.pm.roll", "bcp.pm.c2", 14, 482, 270, 510, "bcp.c pianoman rollnow", PmBtn, "ALL PIANISTS PLAY NOW", 10, PmText);
+
+            // SONGS: shared list, each switched on or off for this pianist
+            PmCardBg(o, "bcp.pm.c3", 610, 112, 890, 646, "SONGS");
+            o.Add(E("bcp.pm.c3.ab", "bcp.pm.c3", Img(PmBox) + ",{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"1 1 1 0.08\",\"distance\":\"1 -1\"}," + Rt(14, 42, 266, 66)));
+            o.Add(E("bcp.pm.c3.ap", "bcp.pm.c3.ab", Tx("+ new song: type a name, Enter", 10, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(8, 0, 246, 24)));
+            o.Add(E("bcp.pm.c3.ai", "bcp.pm.c3.ab", PmInput("", "bcp.c pianoman add", 11, "MiddleLeft", 40) + "," + Rt(8, 0, 246, 24)));
+            var songs = cfg.PianoSongs.OrderBy(x => x.Key).ToList(); float rowH = 96, ch = Math.Max(418, songs.Count * rowH + 6);
+            o.Add(E("bcp.pm.sl", "bcp.pm.c3", Img("0 0 0 0.25") + "," + PmScroll(ch) + "," + Rt(14, 72, 266, 490)));
             for (int i = 0; i < songs.Count; i++)
             {
-                var name = songs[i].Key; var s = songs[i].Value; var n = "bcp.pm.sl.r" + i; float y = 4 + i * rowH;
+                var name = songs[i].Key; var s = songs[i].Value; var n = "bcp.pm.sl.r" + i; float y = 4 + i * rowH; var mine = f.Songs.Contains(name);
                 var notes = s.Notes == "" ? 0 : s.Notes.Split(';').Count(x => x.Split(':').Length >= 4);
-                o.Add(E(n, "bcp.pm.sl", Img(i % 2 == 0 ? PmCard : PmCard2) + "," + Rt(4, y, 288, y + rowH - 6)));
-                o.Add(E(n + ".bar", n, Img(s.On ? PmGood : "1 1 1 0.1") + "," + Rt(0, 0, 3, rowH - 6)));
-                o.Add(E(n + ".n", n, Tx(name, 14, PmText) + "," + Rt(12, 4, 180, 24)));
-                o.Add(E(n + ".i", n, Tx((s.Vocals != "" ? "vocals" : "no vocals") + "  -  " + notes + " piano notes  -  " + F(s.Lead) + " s lead", 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 22, 200, 38)));
-                Button(o, n + ".on", n, 186, 6, 230, 26, "bcp.c pianoman on " + name, s.On ? PmGood : PmBtn, s.On ? "ON" : "OFF", 10, s.On ? "0.06 0.08 0.03 1" : PmDim);
-                Button(o, n + ".del", n, 234, 6, 278, 26, "bcp.c pianoman del " + name, sure == "del " + name ? PmRed : PmBtn, sure == "del " + name ? "SURE?" : "DEL", 10, PmText);
-                o.Add(E(n + ".lb", n, Img(PmBox) + "," + Rt(12, 42, 274, 64)));
-                o.Add(E(n + ".li", n + ".lb", PmInput(s.Vocals, "bcp.c pianoman link " + name, 10, "MiddleLeft", 400) + "," + Rt(6, 0, 258, 22)));
-                Button(o, n + ".lm", n, 12, 68, 34, 88, "bcp.c pianoman lead " + name + " -0.5", PmBtn, "-", 13, PmText);
-                o.Add(E(n + ".lv", n, Tx("silence " + F(s.Lead) + " s", 10, PmText, "MiddleCenter", "robotocondensed-regular.ttf") + "," + Rt(34, 68, 104, 88)));
-                Button(o, n + ".lp", n, 104, 68, 126, 88, "bcp.c pianoman lead " + name + " 0.5", PmBtn, "+", 13, PmText);
-                Button(o, n + ".t", n, 186, 68, 278, 88, "bcp.c pianoman play " + name, PmAcc, "PLAY HERE", 10, "0.08 0.05 0.03 1");
+                o.Add(E(n, "bcp.pm.sl", Img(i % 2 == 0 ? PmCard : PmCard2) + "," + Rt(2, y, 242, y + rowH - 6)));
+                o.Add(E(n + ".bar", n, Img(mine ? PmGood : "1 1 1 0.1") + "," + Rt(0, 0, 3, rowH - 6)));
+                o.Add(E(n + ".n", n, Tx(name, 13, PmText) + "," + Rt(10, 4, 140, 22)));
+                o.Add(E(n + ".i", n, Tx((s.Vocals != "" ? "vocals" : "piano only") + "  -  " + notes + " notes", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 21, 150, 36)));
+                Button(o, n + ".on", n, 142, 6, 192, 26, "bcp.c pianoman song " + name, mine ? PmGood : PmBtn, mine ? "PLAYS" : "SKIP", 9, mine ? "0.06 0.08 0.03 1" : PmDim);
+                Button(o, n + ".del", n, 196, 6, 236, 26, "bcp.c pianoman del " + name, sure == "del " + name ? PmRed : PmBtn, sure == "del " + name ? "SURE?" : "DEL", 9, PmText);
+                o.Add(E(n + ".lb", n, Img(PmBox) + "," + Rt(10, 40, 232, 60)));
+                if (s.Vocals == "") o.Add(E(n + ".lp", n + ".lb", Tx("vocals mp3 link (optional)", 9, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(6, 0, 216, 20)));
+                o.Add(E(n + ".li", n + ".lb", PmInput(s.Vocals, "bcp.c pianoman link " + name, 9, "MiddleLeft", 400) + "," + Rt(6, 0, 216, 20)));
+                Button(o, n + ".lm", n, 10, 64, 30, 84, "bcp.c pianoman lead " + name + " -0.5", PmBtn, "-", 12, PmText);
+                o.Add(E(n + ".lv", n, Tx("silence " + F(s.Lead) + " s", 9, PmText, "MiddleCenter", "robotocondensed-regular.ttf") + "," + Rt(30, 64, 96, 84)));
+                Button(o, n + ".lp2", n, 96, 64, 116, 84, "bcp.c pianoman lead " + name + " 0.5", PmBtn, "+", 12, PmText);
+                Button(o, n + ".t", n, 150, 64, 236, 84, "bcp.c pianoman play " + name, PmAcc, "PLAY HERE", 9, "0.08 0.05 0.03 1");
             }
-            o.Add(E("bcp.pm.c2.h", "bcp.pm.c2", Tx("Vocals link = a direct mp3 link. Piano notes come from Claude (send the song's audio) or the PIANOMAN tab in /bca settings.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 470, 312, 500)));
+            o.Add(E("bcp.pm.c3.h", "bcp.pm.c3", Tx("PLAYS / SKIP is for this pianist only. Send Claude a song's audio or MIDI to add notes.", 9, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 496, 266, 528)));
 
-            // right: look and loot
-            PmCardBg(o, "bcp.pm.c3", 680, 76, 984, 586, "LOOK & LOOT");
-            var kit = PmKit();
-            o.Add(E("bcp.pm.c3.s", "bcp.pm.c3", Tx(cfg.PianoKit.Count > 0 ? "His saved kit: " + kit.Count + " items" : "No kit saved: he wears the basic outfit", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 42, 290, 58)));
-            PmKitRow(o, "bcp.pm.c3.w", "WORN", kit.Where(f => f[0] == "wear").ToList(), 64, 8);
-            PmKitRow(o, "bcp.pm.c3.b", "BELT", kit.Where(f => f[0] == "belt").ToList(), 138, 6);
-            PmKitRow(o, "bcp.pm.c3.m", "BACKPACK", kit.Where(f => f[0] == "main").ToList(), 212, 8);
-            Button(o, "bcp.pm.dress", "bcp.pm.c3", 14, 298, 290, 346, "bcp.c pianoman dress", PmAcc, "", 12, PmText);
-            o.Add(E("bcp.pm.dress.t", "bcp.pm.dress", Tx("DRESS HIM", 18, "0.08 0.05 0.03 1", "MiddleCenter", "permanentmarker.ttf") + "," + Rt(0, 2, 276, 30)));
-            o.Add(E("bcp.pm.dress.s", "bcp.pm.dress", Tx("opens your inventory with every item", 9, "0.15 0.08 0.04 1", "MiddleCenter", "robotocondensed-regular.ttf") + "," + Rt(0, 29, 276, 44)));
-            Button(o, "bcp.pm.copy", "bcp.pm.c3", 14, 354, 290, 384, "bcp.c pianoman kit copy", "0.27 0.31 0.16 1", "SAVE WHAT I WEAR AND CARRY AS HIS KIT", 10, "0.88 0.95 0.75 1");
-            Button(o, "bcp.pm.load", "bcp.pm.c3", 14, 390, 150, 420, "bcp.c pianoman kit load", PmBtn, "PUT HIS KIT ON ME", 10, PmText);
-            Button(o, "bcp.pm.empty", "bcp.pm.c3", 154, 390, 290, 420, "bcp.c pianoman kit empty", sure == "empty" ? PmRed : PmBtn, sure == "empty" ? "SURE? CLICK AGAIN" : "EMPTY MY INVENTORY", 10, PmText);
-            Button(o, "bcp.pm.clear", "bcp.pm.c3", 14, 426, 290, 456, "bcp.c pianoman kit clear", sure == "kitclear" ? PmRed : PmBtn, sure == "kitclear" ? "SURE? CLICK AGAIN" : "FORGET HIS KIT (basic outfit)", 10, PmText);
-            o.Add(E("bcp.pm.c3.h", "bcp.pm.c3", Tx("How to: DRESS HIM, put on and carry what he should have, press SAVE ME AS HIS KIT. What he carries is his loot.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 464, 290, 500)));
+            // LOOK & LOOT
+            PmCardBg(o, "bcp.pm.c4", 902, 112, 1184, 646, "LOOK & LOOT");
+            var kit = PmKit(f);
+            o.Add(E("bcp.pm.c4.s", "bcp.pm.c4", Tx(f.Kit.Count > 0 ? "Saved kit: " + kit.Count + " items" : "No kit saved: he wears the basic outfit", 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 40, 270, 56)));
+            PmKitRow(o, "bcp.pm.c4", "bcp.pm.c4.w", "WORN", kit.Where(k => k[0] == "wear").ToList(), 60, 8);
+            PmKitRow(o, "bcp.pm.c4", "bcp.pm.c4.b", "BELT", kit.Where(k => k[0] == "belt").ToList(), 124, 6);
+            PmKitRow(o, "bcp.pm.c4", "bcp.pm.c4.m", "BACKPACK", kit.Where(k => k[0] == "main").ToList(), 188, 8);
+            Button(o, "bcp.pm.dress", "bcp.pm.c4", 14, 262, 268, 310, "bcp.c pianoman dress", PmAcc, "", 12, PmText);
+            o.Add(E("bcp.pm.dress.t", "bcp.pm.dress", Tx("DRESS " + f.Name.ToUpperInvariant(), 17, "0.08 0.05 0.03 1", "MiddleCenter", "permanentmarker.ttf") + "," + Rt(0, 2, 254, 30)));
+            o.Add(E("bcp.pm.dress.s", "bcp.pm.dress", Tx("opens your inventory with every item", 9, "0.15 0.08 0.04 1", "MiddleCenter", "robotocondensed-regular.ttf") + "," + Rt(0, 29, 254, 44)));
+            Button(o, "bcp.pm.copy", "bcp.pm.c4", 14, 318, 268, 348, "bcp.c pianoman kit copy", "0.27 0.31 0.16 1", "SAVE WHAT I WEAR AS HIS KIT", 10, "0.88 0.95 0.75 1");
+            Button(o, "bcp.pm.load", "bcp.pm.c4", 14, 354, 139, 384, "bcp.c pianoman kit load", PmBtn, "PUT HIS KIT ON ME", 9, PmText);
+            Button(o, "bcp.pm.empty", "bcp.pm.c4", 143, 354, 268, 384, "bcp.c pianoman kit empty", sure == "empty" ? PmRed : PmBtn, sure == "empty" ? "SURE? AGAIN" : "EMPTY MY INVENTORY", 9, PmText);
+            Button(o, "bcp.pm.clear", "bcp.pm.c4", 14, 390, 268, 420, "bcp.c pianoman kit clear", sure == "kitclear" ? PmRed : PmBtn, sure == "kitclear" ? "SURE? CLICK AGAIN" : "FORGET HIS KIT (basic outfit)", 9, PmText);
+            o.Add(E("bcp.pm.c4.h", "bcp.pm.c4", Tx("Each pianist has his own kit. DRESS opens your inventory with every item; wear and carry what he should have, then save. What he carries is his loot.", 9, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 428, 268, 476)));
             SetSend(p, o, "bcp.pm");
+        }
+        void PmField(List<string> o, string n, string card, float y, string label, string val, string cmd, int limit)
+        {
+            o.Add(E(n + ".l", card, Tx(label, 10, PmDim, "MiddleLeft") + "," + Rt(14, y, 276, y + 14)));
+            o.Add(E(n, card, Img(PmBox) + ",{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"1 1 1 0.08\",\"distance\":\"1 -1\"}," + Rt(14, y + 16, 276, y + 40)));
+            o.Add(E(n + ".i", n, PmInput(val, cmd, 12, "MiddleLeft", limit) + "," + Rt(8, 0, 254, 24)));
         }
 
         void PmCardBg(List<string> o, string n, float x0, float y0, float x1, float y1, string title)
@@ -8144,22 +8271,22 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             o.Add(E(n + ".t", n, Tx(title, 15, PmText, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(14, 8, 300, 34)));
             o.Add(E(n + ".u", n, Img(PmAcc) + "," + Rt(14, 34, 54, 36)));
         }
-        void PmToggle(List<string> o, string card, int i, string label, string hint, bool on, string key)
+        void PmToggle(List<string> o, string card, int i, float y, string label, string hint, bool on, string key)
         {
-            var n = card + ".tg" + i; float y = 46 + i * 52;
-            o.Add(E(n, card, Img("0 0 0 0.2") + "," + Rt(14, y, 300, y + 46)));
-            o.Add(E(n + ".l", n, Tx(label, 13, PmText) + "," + Rt(10, 4, 200, 24)));
-            o.Add(E(n + ".h", n, Tx(hint, 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 23, 214, 42)));
-            Button(o, n + ".b", n, 218, 10, 280, 36, "bcp.c pianoman tog " + key, on ? PmGood : "0.26 0.11 0.09 1", on ? "ON" : "OFF", 12, on ? "0.06 0.08 0.03 1" : "1 0.65 0.6 1");
-            o.Add(E(n + ".k", n + ".b", Img(on ? "0 0 0 0.35" : "1 1 1 0.2") + "," + Rt(on ? 48 : 4, 4, on ? 58 : 14, 22)));
+            var n = card + ".tg" + i;
+            o.Add(E(n, card, Img("0 0 0 0.2") + "," + Rt(14, y, 276, y + 44)));
+            o.Add(E(n + ".l", n, Tx(label, 12, PmText) + "," + Rt(10, 4, 190, 22)));
+            o.Add(E(n + ".h", n, Tx(hint, 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 22, 196, 40)));
+            Button(o, n + ".b", n, 198, 9, 254, 35, "bcp.c pianoman tog " + key, on ? PmGood : "0.26 0.11 0.09 1", on ? "ON" : "OFF", 11, on ? "0.06 0.08 0.03 1" : "1 0.65 0.6 1");
+            o.Add(E(n + ".k", n + ".b", Img(on ? "0 0 0 0.35" : "1 1 1 0.2") + "," + Rt(on ? 42 : 4, 4, on ? 52 : 14, 22)));
         }
-        void PmKitRow(List<string> o, string n, string label, List<string[]> items, float y, int slots)
+        void PmKitRow(List<string> o, string card, string n, string label, List<string[]> items, float y, int slots)
         {
-            o.Add(E(n, "bcp.pm.c3", Tx(label + (items.Count > slots ? "  +" + (items.Count - slots) + " more" : ""), 10, PmDim, "MiddleLeft") + "," + Rt(14, y, 290, y + 14)));
+            o.Add(E(n, card, Tx(label + (items.Count > slots ? "  +" + (items.Count - slots) + " more" : ""), 10, PmDim, "MiddleLeft") + "," + Rt(14, y, 290, y + 14)));
             for (int i = 0; i < slots; i++)
             {
-                float x = 14 + i * 34.5f; var c = n + ".s" + i;
-                o.Add(E(c, "bcp.pm.c3", Img("0 0 0 0.4") + "," + Rt(x, y + 18, x + 32, y + 50)));
+                float x = 14 + i * 32f; var c = n + ".s" + i;
+                o.Add(E(c, card, Img("0 0 0 0.4") + "," + Rt(x, y + 18, x + 30, y + 48)));
                 if (i >= items.Count) continue;
                 var def = ItemManager.FindItemDefinition(items[i][1]); if (def == null) continue;
                 ulong skin; ulong.TryParse(items[i][3], out skin);
@@ -8207,7 +8334,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                 case "sort": s.Sort = Arg(a, 1); PmdCats(p, s); PmdGrid(p, s); return;
                 case "find": s.Find = Rest(a, 1); PmdCats(p, s); PmdGrid(p, s); return;
                 case "tray": Array.Clear(s.Tray, 0, s.Tray.Length); PmdFillAll(s); return;
-                case "save": PianoCopyKit(p); Msg(p, "Saved: Piano Man wears and carries what you have on you (" + cfg.PianoKit.Count + " items)."); PmdRight(p, s); if (s.Cat == "HIS KIT") PmdGrid(p, s); return;
+                case "save": PianoCopyKit(p); Msg(p, "Saved: " + Prof(p).Name + " wears and carries what you have on you (" + Prof(p).Kit.Count + " items)."); PmdRight(p, s); if (s.Cat == "HIS KIT") PmdGrid(p, s); return;
                 case "test": PmdPause(p, true); Msg(p, "Test the kit. Open your inventory again and click KEEP DRESSING at the top to carry on."); return;
                 case "resume": PmdOpen(p); return;
                 case "done": CuiHelper.DestroyUi(p, "bcp.pmd.pill"); pmDress.Remove(p.userID); return;
@@ -8290,10 +8417,10 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             s.Tray[i] = def.shortname + "|" + s.Amount + "|" + s.Skin; PmdFill(s, i);
         }
 
-        List<ItemDefinition> PmdItems(PmDress s)
+        List<ItemDefinition> PmdItems(BasePlayer p, PmDress s)
         {
             IEnumerable<ItemDefinition> l = ItemManager.itemList.Where(d => d != null && !d.hidden);
-            if (s.Cat == "HIS KIT") { var names = new HashSet<string>(PmKit().Select(f => f[1])); l = l.Where(d => names.Contains(d.shortname)); }
+            if (s.Cat == "HIS KIT") { var names = new HashSet<string>(PmKit(Prof(p)).Select(f => f[1])); l = l.Where(d => names.Contains(d.shortname)); }
             else if (s.Cat != "ALL")
             {
                 var cat = s.Cat == "CONSTRUCT" ? "Construction" : s.Cat == "AMMO" ? "Ammunition" : s.Cat;
@@ -8311,7 +8438,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             o.Add(E("bcp.pmd", "Overlay", Img(PmBg) + ",{\"type\":\"RectTransform\",\"anchormin\":\"0.5 1\",\"anchormax\":\"0.5 1\",\"offsetmin\":\"-330 -374\",\"offsetmax\":\"330 -58\"},{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"0 0 0 0.7\",\"distance\":\"2 -2\"}"));
             o.Add(E("bcp.pmd.hd", "bcp.pmd", Img(PmHead) + "," + Rt(0, 0, 660, 34)));
             o.Add(E("bcp.pmd.hd.a", "bcp.pmd.hd", Img(PmAcc) + "," + Rt(0, 0, 4, 34)));
-            o.Add(E("bcp.pmd.hd.t", "bcp.pmd.hd", Tx("DRESS PIANO MAN", 16, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(14, 0, 220, 34)));
+            o.Add(E("bcp.pmd.hd.t", "bcp.pmd.hd", Tx("DRESS " + Prof(p).Name.ToUpperInvariant(), 16, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(14, 0, 220, 34)));
             o.Add(E("bcp.pmd.hd.s", "bcp.pmd.hd", Tx("Click an item: it lands in the tray on the right. Drag it into any slot. The tray refills.", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(190, 0, 470, 34)));
             Button(o, "bcp.pmd.test", "bcp.pmd.hd", 478, 5, 562, 29, "bcp.c pianoman d test", PmAcc, "TEST", 11, "0.08 0.05 0.03 1");
             Button(o, "bcp.pmd.back", "bcp.pmd.hd", 568, 5, 654, 29, "bcp.c pianoman d back", PmBtn, "<  BACK", 11, PmText);
@@ -8344,7 +8471,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
 
         void PmdGrid(BasePlayer p, PmDress s)
         {
-            var items = PmdItems(s); const int cols = 6; const float cell = 50f;
+            var items = PmdItems(p, s); const int cols = 6; const float cell = 50f;
             var rows = (items.Count + cols - 1) / cols; var ch = Math.Max(240, rows * cell + 4);
             var o = new List<string>();
             o.Add(E("bcp.pmd.grid", "bcp.pmd", Img("0 0 0 0.3") + "," + PmScroll(ch) + "," + Rt(92, 84, 408, 310)));
@@ -8393,7 +8520,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
             Button(o, "bcp.pmd.r.tc", "bcp.pmd.r", 10, 160, 226, 180, "bcp.c pianoman d tray", PmBtn, "EMPTY THE TRAY", 9, PmDim);
             // his kit
             o.Add(E("bcp.pmd.r.kl", "bcp.pmd.r", Img("1 1 1 0.06") + "," + Rt(10, 188, 226, 189)));
-            o.Add(E("bcp.pmd.r.kt", "bcp.pmd.r", Tx(cfg.PianoKit.Count > 0 ? "His kit: " + cfg.PianoKit.Count + " items saved" : "His kit: not saved yet", 10, PmText, "MiddleLeft") + "," + Rt(10, 192, 226, 208)));
+            o.Add(E("bcp.pmd.r.kt", "bcp.pmd.r", Tx(Prof(p).Name + ": " + (Prof(p).Kit.Count > 0 ? Prof(p).Kit.Count + " items saved" : "no kit saved yet"), 10, PmText, "MiddleLeft") + "," + Rt(10, 192, 226, 208)));
             Button(o, "bcp.pmd.r.save", "bcp.pmd.r", 10, 212, 226, 240, "bcp.c pianoman d save", "0.27 0.31 0.16 1", "SAVE ME AS HIS KIT", 11, "0.88 0.95 0.75 1");
             o.Add(E("bcp.pmd.r.kh", "bcp.pmd.r", Tx("Everything you wear and carry becomes his look and his loot.", 9, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(10, 244, 226, 266)));
             SetSend(p, o, "bcp.pmd.r");

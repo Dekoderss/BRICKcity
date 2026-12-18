@@ -177,6 +177,7 @@
         void Tick60()
         {
             try { ProfTick60(); } catch (Exception e) { PrintError("Wage tick: " + e.Message); }
+            try { PianoTick60(); } catch (Exception e) { PrintError("Piano tick: " + e.Message); }
             try { LawTick60(); } catch (Exception e) { PrintError("Jail tick: " + e.Message); }
             try { ApsTick60(); } catch (Exception e) { PrintError("Rent tick: " + e.Message); }
             try { QuestsTick60(); } catch (Exception e) { PrintError("Quest tick: " + e.Message); }

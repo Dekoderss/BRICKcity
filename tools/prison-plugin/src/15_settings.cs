@@ -9,14 +9,14 @@
             ["BUILDING"] = "What each piece and tier costs in the build editor.", ["LAW & JAIL"] = "Stars, fines, bounties, stops and jail time.",
             ["PERMITS"] = "Gun, taxi and build permits: price, renewal, length and level.", ["TAXI & QUESTS"] = "Taxi fares and how quests start.",
             ["LEVELS & JOBS"] = "REP curve, job pay and parole.", ["SWITCHES"] = "Features you can turn on or off.",
-            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.", ["PIANOMAN"] = "Songs the pianist plays (/pianotest <song>): vocals link and piano notes.",
+            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.", ["PIANOMAN"] = "Songs the pianists play: vocals link and piano notes. Pianists, zones and kits: /pianoman.",
         };
         // field|category|label|hint (fields not listed still show, under ECONOMY)
         static readonly string[] SetText =
         {
             "StartCash|ECONOMY|Start cash|Money a new inmate gets on first join.", "RollCallCash|ECONOMY|Roll call pay|Paid for reaching a roll call zone in time.",
             "RollCallRep|ECONOMY|Roll call REP|REP for each roll call.", "RollCallHours|ECONOMY|Roll call every|Hours between roll calls.",
-            "PianoAtRollCall|PIANOMAN|Plays at roll call|The pianist plays in every roll call zone when a roll call starts.", "PianoOutfit|PIANOMAN|What he wears|Clothing shortnames, comma separated. Used when no inventory is copied.", "PianoKit|PIANOMAN|Copied inventory|slot:item:amount:skin, filled by /pianotest copy.", "RollCallMinutes|ECONOMY|Roll call lasts|Minutes players get to reach a roll call zone. Zones: /zadmin, Players, Roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
+            "PianoAtRollCall|PIANOMAN|Roll call shows|Pianists walk up in their zones when a roll call starts (each pianist also has its own switch).", "RollCallMinutes|ECONOMY|Roll call lasts|Minutes players get to reach a roll call zone. Zones: /zadmin, Players, Roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
             "DoorRentCell|HOMES|Cell rent|Per day. Small cells.", "DoorRentApartment|HOMES|Apartment rent|Per day. Medium homes.", "DoorRentVip|HOMES|VIP suite rent|Per day. Big homes.",
             "VipDiscountPct|HOMES|VIP discount|Rent off for the vip group.", "MaxDaysAhead|HOMES|Max days paid ahead|Most days of rent a tenant can prepay.",
             "GraceHours|HOMES|Eviction after|Hours after rent runs out before eviction.", "WarnHours|HOMES|Rent warning|Hours before rent runs out that tenants are warned.",
@@ -87,6 +87,7 @@
             foreach (var f in typeof(Cfg).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
             {
                 if (f.Name == "StorageBase") continue;   // limits use their own base (LIMITS tab)
+                if (f.Name.StartsWith("Piano") && f.Name != "PianoAtRollCall") continue;   // pianists live in /pianoman; the rest is old single-pianist data
                 string[] t; text.TryGetValue(f.Name, out t);
                 var fi = f; var it = new SetItem { Key = "cfg." + f.Name, Cat = t != null ? t[1] : "ECONOMY", Label = t != null ? t[2] : Human(f.Name), Hint = t != null ? t[3] : "", Unit = UnitOf(f.Name) };
                 if (f.FieldType == typeof(int)) { it.Num = () => (int)fi.GetValue(cfg); it.Put = s => fi.SetValue(cfg, (int)Math.Round(double.Parse(s, CultureInfo.InvariantCulture))); it.Def = Fmt((int)fi.GetValue(CfgDefaults)); }
