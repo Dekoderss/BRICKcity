@@ -57,16 +57,10 @@
                 case "enter":
                     IntakeDone(p); Open(p, "hub"); return;
                 case "rollcall":
-                {
-                    var wait = d.LastRollCall + cfg.RollCallHours * 3600 - Now();
-                    if (wait > 0) { Msg(p, "Next roll call in " + Dur(wait) + "."); return; }
-                    if (!string.IsNullOrEmpty(cfg.RollCallZone) && ZoneExists(cfg.RollCallZone) && !InZone(p, cfg.RollCallZone)) { Msg(p, "Roll call is in " + ZoneName(cfg.RollCallZone) + ". Be there to be counted."); return; }
-                    if (IsJailed(p.userID)) { Msg(p, "Jailed inmates are counted in their cell. No pay."); return; }
-                    d.LastRollCall = Now();
-                    GiveCash(p, cfg.RollCallCash, "roll call"); AddRep(p, cfg.RollCallRep, "rollcall");
-                    Msg(p, "Roll call: present. +" + Money(cfg.RollCallCash) + " and +" + cfg.RollCallRep + " REP. Next in " + cfg.RollCallHours + " h.");
-                    Refresh(p, "hub"); return;
-                }
+                    if (Arg(a, 1) == "start" && IsAdmin(p)) { rollNext = 0; Msg(p, "Roll call starts now."); return; }
+                    if (rollEnd > 0) Msg(p, rollHere.Contains(p.userID) ? "You are counted for this roll call." : "Roll call now: go to " + RollZoneNames("muster") + ". " + Dur(rollEnd - Now()) + " left.");
+                    else Msg(p, "Next roll call in " + Dur(rollNext - Now()) + " at " + RollZoneNames("muster") + ".");
+                    return;
                 case "cash": Msg(p, "Cash: " + Money(d.Cash) + ". Last: " + string.Join(" | ", d.CashLog.Take(5).ToArray())); return;
             }
             Open(p, "hub");
@@ -123,7 +117,7 @@
             v.Text("gq9yms", Money(d.Cash));
             v.Text("4whlcc", "+" + Money(d.CashDay == DateTime.Now.ToString("yyyy-MM-dd") ? d.CashToday : 0) + " today");
             v.Text("3ikq4n", YardClock());
-            var next = d.LastRollCall + cfg.RollCallHours * 3600 - Now();
+            var next = rollEnd > 0 ? 0 : rollNext - Now();
             v.Text("1nyp3w", next > 0 ? "Roll call in " + Dur(next) : "Roll call: now");
             // tiles
             if (apt != null)
@@ -295,4 +289,45 @@
             LoadDesigns(); PropsLoad(); LimitsLoad(); ZonesLoad(); ProfLoad(); QuestsLoad();
             Msg(p, "Reloaded designs, props, limits, zones, professions and quests from data/BrickCityPrison.");
             Log("admin", p.displayName + " reloaded the data files");
+        }
+
+        // ---------- roll call: every RollCallHours a call starts; players get RollCallMinutes to reach a "muster" zone (paid once).
+        // When it ends, anyone standing in a "checked" zone who was not counted gets the missed roll call crime. Zones are set in /zadmin.
+        long rollNext = Now() + 600, rollEnd;   // shortcut: the schedule restarts on plugin load (first call 10 min after), fine unless restarts are very frequent
+        readonly HashSet<ulong> rollHere = new HashSet<ulong>();
+        bool InRollZone(BasePlayer p, string role) { return Zs(p).Any(z => RollRole(z) == role); }
+        string RollRole(ZoneDef z)
+        {
+            var r = Rv(RulesOf(new List<ZoneDef> { z }), "rollcall");
+            if (r == "off" && z.Id == "the_yard" && !zones.Any(x => x.Rules.ContainsKey("rollcall"))) return "muster";   // older setups: the yard until a zone is picked
+            return r;
+        }
+        string RollZoneNames(string role) { var n = zones.Where(z => ZoneReady(z) && RollRole(z) == role).Select(z => z.Name).ToArray(); return n.Length > 0 ? string.Join(", ", n) : "no zone yet"; }
+        void RollCallTick()
+        {
+            var now = Now();
+            if (rollEnd == 0 && now >= rollNext)
+            {
+                rollNext = now + Math.Max(1, cfg.RollCallHours) * 3600L;
+                if (!zones.Any(z => ZoneReady(z) && RollRole(z) == "muster")) return;
+                rollEnd = now + Math.Max(1, cfg.RollCallMinutes) * 60L; rollHere.Clear();
+                foreach (var p in BasePlayer.activePlayerList) if (Real(p)) Msg(p, "ROLL CALL! Get to " + RollZoneNames("muster") + " within " + Math.Max(1, cfg.RollCallMinutes) + " min. Anyone still in " + RollZoneNames("checked") + " who isn't counted is breaking the rules.");
+            }
+            if (rollEnd == 0 || now < rollEnd) return;
+            rollEnd = 0;
+            foreach (var p in BasePlayer.activePlayerList.ToList())
+            {
+                if (!Real(p) || p.IsSleeping() || rollHere.Contains(p.userID) || IsJailed(p.userID) || !InRollZone(p, "checked")) continue;
+                Msg(p, "You missed roll call.");
+                ReportCrime(p, "act.order.miss_roll_call", null, true);
+            }
+            rollHere.Clear();
+        }
+        // each second while a call runs: count the players standing in a muster zone
+        void RollCallSeen(BasePlayer p)
+        {
+            if (rollEnd == 0 || rollHere.Contains(p.userID) || IsJailed(p.userID) || !InRollZone(p, "muster")) return;
+            rollHere.Add(p.userID);
+            GiveCash(p, cfg.RollCallCash, "roll call"); AddRep(p, cfg.RollCallRep, "rollcall");
+            Msg(p, "Roll call: present. +" + Money(cfg.RollCallCash) + " and +" + cfg.RollCallRep + " REP.");
         }

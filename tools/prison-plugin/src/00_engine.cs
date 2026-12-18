@@ -52,9 +52,12 @@
 
         void Def(string id, string layer, string json)
         {
-            var m = new MenuDef { Id = id, Layer = layer };
+            var m = new MenuDef { Id = id, Layer = layer }; var first = true;
             foreach (JObject o in JArray.Parse(json))
             {
+                // fade-in only on the menu's background: a fade on the parts (buttons above all) can leave them black until hovered
+                if (!first) foreach (JObject c in (JArray)o["components"]) c.Remove("fadeIn");
+                first = false;
                 var name = (string)o["name"];
                 var el = new El { Name = name, Parent = (string)o["parent"], Obj = o, Role = "" };
                 var parts = name.Split('.');

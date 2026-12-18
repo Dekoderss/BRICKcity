@@ -2,8 +2,7 @@
         partial class Cfg
         {
             public int StartCash = 500;
-            public int RollCallCash = 50, RollCallRep = 25, RollCallHours = 2;
-            public string RollCallZone = "the_yard";
+            public int RollCallCash = 50, RollCallRep = 25, RollCallHours = 2, RollCallMinutes = 5;
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> KitItems = new List<string> { "tshirt:1", "pants:1", "shoes.boots:1", "rock:1", "torch:1", "bandage:2" };
             public int DoorRentCell = 120, DoorRentApartment = 240, DoorRentVip = 400, VipDiscountPct = 10, MaxDaysAhead = 7, GraceHours = 24, WarnHours = 6, KeysMax = 6, LockerDays = 3;
             public int ExitRentPerDay = 25, FurnishPrice = 500, MaxExits = 2;
@@ -42,7 +41,7 @@
         {
             public string Name = ""; public int Inmate; public long Joined, LastSeen; public bool SeenWelcome, IntakeDone, KitTaken, HudOff;
             public string Block = "", Cell = "";
-            public long Cash, CashToday, LastRollCall; public string CashDay = ""; public List<string> CashLog = new List<string>();
+            public long Cash, CashToday; public string CashDay = ""; public List<string> CashLog = new List<string>();
             // law
             public int Stars, JailPending; public long Bounty, ExtraFine, JailUntil, LastStop; public List<CrimeRec> Crimes = new List<CrimeRec>();
             public Dictionary<string, Permit> Permits = new Dictionary<string, Permit>(); public int Arrests, CrimeCount, FinesPaid, Bribes; public bool FledStop;
@@ -155,8 +154,10 @@
             {
                 if (!Real(p) || p.IsSleeping() || p.IsDead()) continue;
                 try { ZonesTick(p); } catch (Exception e) { PrintError("Zones tick: " + e.Message); }
+                try { RollCallSeen(p); } catch (Exception e) { PrintError("Roll call: " + e.Message); }
                 try { LookTick(p); } catch (Exception e) { PrintError("Look tick: " + e.Message); }
             }
+            try { RollCallTick(); } catch (Exception e) { PrintError("Roll call tick: " + e.Message); }
             try { LawTick1(); } catch (Exception e) { PrintError("Law tick: " + e.Message); }
             try { PropsTick1(); } catch (Exception e) { PrintError("Props tick: " + e.Message); }
             try { NpcTick1(); } catch (Exception e) { PrintError("NPC tick: " + e.Message); }

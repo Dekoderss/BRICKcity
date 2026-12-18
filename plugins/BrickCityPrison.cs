@@ -77,9 +77,12 @@ namespace Oxide.Plugins
 
         void Def(string id, string layer, string json)
         {
-            var m = new MenuDef { Id = id, Layer = layer };
+            var m = new MenuDef { Id = id, Layer = layer }; var first = true;
             foreach (JObject o in JArray.Parse(json))
             {
+                // fade-in only on the menu's background: a fade on the parts (buttons above all) can leave them black until hovered
+                if (!first) foreach (JObject c in (JArray)o["components"]) c.Remove("fadeIn");
+                first = false;
                 var name = (string)o["name"];
                 var el = new El { Name = name, Parent = (string)o["parent"], Obj = o, Role = "" };
                 var parts = name.Split('.');
@@ -513,8 +516,7 @@ namespace Oxide.Plugins
         partial class Cfg
         {
             public int StartCash = 500;
-            public int RollCallCash = 50, RollCallRep = 25, RollCallHours = 2;
-            public string RollCallZone = "the_yard";
+            public int RollCallCash = 50, RollCallRep = 25, RollCallHours = 2, RollCallMinutes = 5;
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> KitItems = new List<string> { "tshirt:1", "pants:1", "shoes.boots:1", "rock:1", "torch:1", "bandage:2" };
             public int DoorRentCell = 120, DoorRentApartment = 240, DoorRentVip = 400, VipDiscountPct = 10, MaxDaysAhead = 7, GraceHours = 24, WarnHours = 6, KeysMax = 6, LockerDays = 3;
             public int ExitRentPerDay = 25, FurnishPrice = 500, MaxExits = 2;
@@ -553,7 +555,7 @@ namespace Oxide.Plugins
         {
             public string Name = ""; public int Inmate; public long Joined, LastSeen; public bool SeenWelcome, IntakeDone, KitTaken, HudOff;
             public string Block = "", Cell = "";
-            public long Cash, CashToday, LastRollCall; public string CashDay = ""; public List<string> CashLog = new List<string>();
+            public long Cash, CashToday; public string CashDay = ""; public List<string> CashLog = new List<string>();
             // law
             public int Stars, JailPending; public long Bounty, ExtraFine, JailUntil, LastStop; public List<CrimeRec> Crimes = new List<CrimeRec>();
             public Dictionary<string, Permit> Permits = new Dictionary<string, Permit>(); public int Arrests, CrimeCount, FinesPaid, Bribes; public bool FledStop;
@@ -666,8 +668,10 @@ namespace Oxide.Plugins
             {
                 if (!Real(p) || p.IsSleeping() || p.IsDead()) continue;
                 try { ZonesTick(p); } catch (Exception e) { PrintError("Zones tick: " + e.Message); }
+                try { RollCallSeen(p); } catch (Exception e) { PrintError("Roll call: " + e.Message); }
                 try { LookTick(p); } catch (Exception e) { PrintError("Look tick: " + e.Message); }
             }
+            try { RollCallTick(); } catch (Exception e) { PrintError("Roll call tick: " + e.Message); }
             try { LawTick1(); } catch (Exception e) { PrintError("Law tick: " + e.Message); }
             try { PropsTick1(); } catch (Exception e) { PrintError("Props tick: " + e.Message); }
             try { NpcTick1(); } catch (Exception e) { PrintError("NPC tick: " + e.Message); }
@@ -789,16 +793,10 @@ namespace Oxide.Plugins
                 case "enter":
                     IntakeDone(p); Open(p, "hub"); return;
                 case "rollcall":
-                {
-                    var wait = d.LastRollCall + cfg.RollCallHours * 3600 - Now();
-                    if (wait > 0) { Msg(p, "Next roll call in " + Dur(wait) + "."); return; }
-                    if (!string.IsNullOrEmpty(cfg.RollCallZone) && ZoneExists(cfg.RollCallZone) && !InZone(p, cfg.RollCallZone)) { Msg(p, "Roll call is in " + ZoneName(cfg.RollCallZone) + ". Be there to be counted."); return; }
-                    if (IsJailed(p.userID)) { Msg(p, "Jailed inmates are counted in their cell. No pay."); return; }
-                    d.LastRollCall = Now();
-                    GiveCash(p, cfg.RollCallCash, "roll call"); AddRep(p, cfg.RollCallRep, "rollcall");
-                    Msg(p, "Roll call: present. +" + Money(cfg.RollCallCash) + " and +" + cfg.RollCallRep + " REP. Next in " + cfg.RollCallHours + " h.");
-                    Refresh(p, "hub"); return;
-                }
+                    if (Arg(a, 1) == "start" && IsAdmin(p)) { rollNext = 0; Msg(p, "Roll call starts now."); return; }
+                    if (rollEnd > 0) Msg(p, rollHere.Contains(p.userID) ? "You are counted for this roll call." : "Roll call now: go to " + RollZoneNames("muster") + ". " + Dur(rollEnd - Now()) + " left.");
+                    else Msg(p, "Next roll call in " + Dur(rollNext - Now()) + " at " + RollZoneNames("muster") + ".");
+                    return;
                 case "cash": Msg(p, "Cash: " + Money(d.Cash) + ". Last: " + string.Join(" | ", d.CashLog.Take(5).ToArray())); return;
             }
             Open(p, "hub");
@@ -855,7 +853,7 @@ namespace Oxide.Plugins
             v.Text("gq9yms", Money(d.Cash));
             v.Text("4whlcc", "+" + Money(d.CashDay == DateTime.Now.ToString("yyyy-MM-dd") ? d.CashToday : 0) + " today");
             v.Text("3ikq4n", YardClock());
-            var next = d.LastRollCall + cfg.RollCallHours * 3600 - Now();
+            var next = rollEnd > 0 ? 0 : rollNext - Now();
             v.Text("1nyp3w", next > 0 ? "Roll call in " + Dur(next) : "Roll call: now");
             // tiles
             if (apt != null)
@@ -1029,6 +1027,47 @@ namespace Oxide.Plugins
             Log("admin", p.displayName + " reloaded the data files");
         }
 
+        // ---------- roll call: every RollCallHours a call starts; players get RollCallMinutes to reach a "muster" zone (paid once).
+        // When it ends, anyone standing in a "checked" zone who was not counted gets the missed roll call crime. Zones are set in /zadmin.
+        long rollNext = Now() + 600, rollEnd;   // shortcut: the schedule restarts on plugin load (first call 10 min after), fine unless restarts are very frequent
+        readonly HashSet<ulong> rollHere = new HashSet<ulong>();
+        bool InRollZone(BasePlayer p, string role) { return Zs(p).Any(z => RollRole(z) == role); }
+        string RollRole(ZoneDef z)
+        {
+            var r = Rv(RulesOf(new List<ZoneDef> { z }), "rollcall");
+            if (r == "off" && z.Id == "the_yard" && !zones.Any(x => x.Rules.ContainsKey("rollcall"))) return "muster";   // older setups: the yard until a zone is picked
+            return r;
+        }
+        string RollZoneNames(string role) { var n = zones.Where(z => ZoneReady(z) && RollRole(z) == role).Select(z => z.Name).ToArray(); return n.Length > 0 ? string.Join(", ", n) : "no zone yet"; }
+        void RollCallTick()
+        {
+            var now = Now();
+            if (rollEnd == 0 && now >= rollNext)
+            {
+                rollNext = now + Math.Max(1, cfg.RollCallHours) * 3600L;
+                if (!zones.Any(z => ZoneReady(z) && RollRole(z) == "muster")) return;
+                rollEnd = now + Math.Max(1, cfg.RollCallMinutes) * 60L; rollHere.Clear();
+                foreach (var p in BasePlayer.activePlayerList) if (Real(p)) Msg(p, "ROLL CALL! Get to " + RollZoneNames("muster") + " within " + Math.Max(1, cfg.RollCallMinutes) + " min. Anyone still in " + RollZoneNames("checked") + " who isn't counted is breaking the rules.");
+            }
+            if (rollEnd == 0 || now < rollEnd) return;
+            rollEnd = 0;
+            foreach (var p in BasePlayer.activePlayerList.ToList())
+            {
+                if (!Real(p) || p.IsSleeping() || rollHere.Contains(p.userID) || IsJailed(p.userID) || !InRollZone(p, "checked")) continue;
+                Msg(p, "You missed roll call.");
+                ReportCrime(p, "act.order.miss_roll_call", null, true);
+            }
+            rollHere.Clear();
+        }
+        // each second while a call runs: count the players standing in a muster zone
+        void RollCallSeen(BasePlayer p)
+        {
+            if (rollEnd == 0 || rollHere.Contains(p.userID) || IsJailed(p.userID) || !InRollZone(p, "muster")) return;
+            rollHere.Add(p.userID);
+            GiveCash(p, cfg.RollCallCash, "roll call"); AddRep(p, cfg.RollCallRep, "rollcall");
+            Msg(p, "Roll call: present. +" + Money(cfg.RollCallCash) + " and +" + cfg.RollCallRep + " REP.");
+        }
+
         // ======================================================================== 15_settings.cs
         // ---------- /bca settings: one scrollable page with every number, switch and item list the plugin uses.
         // Built by hand (not from the editor export). A change saves at once; only the changed row is redrawn so the scroll stays put.
@@ -1046,9 +1085,9 @@ namespace Oxide.Plugins
         // field|category|label|hint (fields not listed still show, under ECONOMY)
         static readonly string[] SetText =
         {
-            "StartCash|ECONOMY|Start cash|Money a new inmate gets on first join.", "RollCallCash|ECONOMY|Roll call pay|Paid for standing in the yard at roll call.",
+            "StartCash|ECONOMY|Start cash|Money a new inmate gets on first join.", "RollCallCash|ECONOMY|Roll call pay|Paid for reaching a roll call zone in time.",
             "RollCallRep|ECONOMY|Roll call REP|REP for each roll call.", "RollCallHours|ECONOMY|Roll call every|Hours between roll calls.",
-            "RollCallZone|ECONOMY|Roll call zone|Zone id players stand in for roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
+            "RollCallMinutes|ECONOMY|Roll call lasts|Minutes players get to reach a roll call zone. Zones: /zadmin, Players, Roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
             "DoorRentCell|HOMES|Cell rent|Per day. Small cells.", "DoorRentApartment|HOMES|Apartment rent|Per day. Medium homes.", "DoorRentVip|HOMES|VIP suite rent|Per day. Big homes.",
             "VipDiscountPct|HOMES|VIP discount|Rent off for the vip group.", "MaxDaysAhead|HOMES|Max days paid ahead|Most days of rent a tenant can prepay.",
             "GraceHours|HOMES|Eviction after|Hours after rent runs out before eviction.", "WarnHours|HOMES|Rent warning|Hours before rent runs out that tenants are warned.",
@@ -3339,6 +3378,7 @@ heal.per.second|Heal per second (HP)|PLAYERS|int|0|0,1,2,5,10
 show.zone.name.on.hud|Show zone name on HUD|PLAYERS|bool|false
 max.stars.inside|Max stars allowed inside|PLAYERS|int|5|0,1,2,3,4,5
 gang.access|Gang access|PLAYERS|choice|any|any,lawful,crooked,staff
+rollcall|Roll call: muster or checked|PLAYERS|choice|off|off,muster,checked
 crafting|Crafting|PLAYERS|bool|true
 gathering|Gathering|PLAYERS|bool|true
 mount.vehicles|Mount vehicles|PLAYERS|bool|true
@@ -3422,6 +3462,7 @@ act.order.loitering|Loitering|ORDER|1|0|-1|off|no
 act.order.masked|Wearing a mask in public|ORDER|1|0|-2|off|no
 act.order.illegal_build|Building without a permit|ORDER|2|1|-10|off|no
 act.order.curfew|Out after curfew|ORDER|1|1|-3|on|no
+act.order.miss_roll_call|Missing roll call|ORDER|2|1|-10|on|no
 act.order.chop_park_tree|Chopping park trees|ORDER|1|0|-5|off|no
 act.law.resist_search|Resisting a search|LAW|2|2|-10|on|no
 act.law.flee_guard|Fleeing from guards|LAW|2|1|-10|on|no
@@ -3470,7 +3511,7 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
         static readonly Dictionary<string, ZonePreset> ZonePresets = new Dictionary<string, ZonePreset>
         {
             ["cell_block"] = new ZonePreset { Type = "building", Priority = 4, Rules = "pvp=false;weapons.drawn=false;explosives.in.hand=false;show.zone.name.on.hud=true;heal.per.second=1;build.who=admins;guards.search=true;guards.search.chance=35;guards.sight=30;guards.response.1=warn;guards.response.2=fine;guards.response.3=arrest;witness.civilians=true;wanted.decay=240;curfew=0-5;act.weapons.draw_firearm=on:2:1:-5;act.weapons.draw_melee=on:1:1:-2;act.violence.punch=on:1:1:-5;act.contraband.carry_lockpick=on:2:1:-5;act.order.loitering=off:1:0:-1;msg.enter=Cell Block: lights out at midnight. Guards are watching." },
-            ["yard"] = new ZonePreset { Type = "building", Priority = 3, Rules = "pvp=true;wanted.players.are.protected=false;weapons.drawn=true;explosives.in.hand=false;show.zone.name.on.hud=true;guards.sight=60;guards.fov=180;guards.response.1=ignore;guards.response.2=warn;guards.response.3=arrest;guards.shoot.at.stars=5;act.violence.punch=off:1:0:0;act.violence.melee_hit=on:1:1:-3;act.weapons.draw_melee=off:1:0:0;act.weapons.draw_firearm=on:2:1:-5;act.weapons.fire=on:3:2:-10;msg.enter=The Yard: fists are fine, guns are not." },
+            ["yard"] = new ZonePreset { Type = "building", Priority = 3, Rules = "rollcall=muster;pvp=true;wanted.players.are.protected=false;weapons.drawn=true;explosives.in.hand=false;show.zone.name.on.hud=true;guards.sight=60;guards.fov=180;guards.response.1=ignore;guards.response.2=warn;guards.response.3=arrest;guards.shoot.at.stars=5;act.violence.punch=off:1:0:0;act.violence.melee_hit=on:1:1:-3;act.weapons.draw_melee=off:1:0:0;act.weapons.draw_firearm=on:2:1:-5;act.weapons.fire=on:3:2:-10;msg.enter=The Yard: fists are fine, guns are not." },
             ["main_street_safe"] = new ZonePreset { Type = "city", Priority = 2, Rules = "pvp=false;any.damage.to.players=true;damage.to.sleepers=false;wanted.players.are.protected=false;criminals.unprotected.min=10;weapons.drawn=false;explosives.in.hand=false;build.who=admins;show.zone.name.on.hud=true;heal.per.second=0;teleports=true;guards.sight=40;guards.search.chance=20;act.order.nudity=on:1:0:-3;act.order.masked=on:1:0:-2;msg.enter=Main Street: safe zone. Keep weapons holstered." },
             ["workshop"] = new ZonePreset { Type = "building", Priority = 4, Rules = "pvp=false;weapons.drawn=true;explosives.in.hand=false;crafting=true;gathering=true;build.who=admins;show.zone.name.on.hud=true;guards.search.chance=10;act.weapons.draw_firearm=off:2:0:0;act.weapons.draw_melee=off:1:0:0;act.contraband.craft_explosive=on:3:2:-15;msg.enter=Workshop: work hours. Tools out, guns down." },
             ["airlock_checkpoint"] = new ZonePreset { Type = "airlock", Priority = 8, Rules = "guards.search=true;guards.search.chance=100;guards.sight=15;max.stars.inside=2;weapons.drawn=false;teleports=false;act.weapons.armed_enter=on:2:1:-5;act.trespass.airlock_loiter=on:1:0:-3;msg.enter=Checkpoint: papers ready." },
