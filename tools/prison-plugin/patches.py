@@ -242,6 +242,18 @@ def bca_round(menu_id, els):
         if e['parent'] in gone or n.startswith(tuple(drop)): gone.add(e['name']); continue
         out.append(e)
     has_sub = any(e['name'][len(P2):].startswith('subtitle_') for e in out)
+    if menu_id == 'aps_mine':   # tighter: 4 px between the six tiles and between the pay buttons, tiles a shade lighter than the window
+        tiles = sorted([e for e in out if e['name'][len(P2):].startswith('tile_') and e['parent'] == P2 + 'frame'], key=lambda e: (-xy(rt(e)['offsetmin'])[1], xy(rt(e)['offsetmin'])[0]))
+        h = (352 - 66.67 - 8) / 3
+        for i, e in enumerate(tiles):
+            c, r = i % 2, i // 2; y0 = 66.67 + r * (h + 4); x0, x1 = (400, 590) if c == 0 else (594, 784)
+            rt(e)['offsetmin'], rt(e)['offsetmax'] = fmt(x0, -(y0 + h)), fmt(x1, -y0)
+            b = comp(e, 'UnityEngine.UI.Button'); b['normalColor'] = '0.165 0.158 0.149 1'
+        pays = sorted([e for e in out if e['parent'] == P2 + 'card_7hl5bx' and comp(e, 'UnityEngine.UI.Button')], key=lambda e: xy(rt(e)['offsetmin'])[0])
+        w = (352 - 8) / 3
+        for i, e in enumerate(pays):
+            x0 = 10.67 + i * (w + 4); y0, y1 = xy(rt(e)['offsetmin'])[1], xy(rt(e)['offsetmax'])[1]
+            rt(e)['offsetmin'], rt(e)['offsetmax'] = fmt(x0, y0), fmt(x0 + w, y1)
     res = []
     for e in out:
         n = e['name'][len(P2):]
