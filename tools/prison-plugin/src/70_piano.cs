@@ -11,6 +11,8 @@
             };
             public bool PianoAtRollCall = true;
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> PianoOutfit = new List<string> { "shirt.collared", "pants", "shoes.boots" };
+            // "/pianotest copy" fills this from the admin's inventory: slot:shortname:amount:skin (wear, belt, main). When set it replaces the outfit.
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)] public List<string> PianoKit = new List<string>();
         }
         readonly List<List<BaseEntity>> pianoShows = new List<List<BaseEntity>>();
         void PianoStart()
@@ -38,6 +40,15 @@
 
         void CmdPianoTest(BasePlayer p, string[] a)
         {
+            if (Arg(a, 0) == "copy")
+            {
+                cfg.PianoKit.Clear();
+                foreach (var c in new[] { "wear", "belt", "main" })
+                    foreach (var it in (c == "wear" ? p.inventory.containerWear : c == "belt" ? p.inventory.containerBelt : p.inventory.containerMain).itemList)
+                        cfg.PianoKit.Add(c + ":" + it.info.shortname + ":" + it.amount + ":" + it.skin);
+                SaveConfig(); Msg(p, "Piano Man now wears and carries your inventory (" + cfg.PianoKit.Count + " items). /pianotest clearkit goes back to the outfit list."); return;
+            }
+            if (Arg(a, 0) == "clearkit") { cfg.PianoKit.Clear(); SaveConfig(); Msg(p, "Piano Man uses the outfit list again."); return; }
             PianoSong song; var name = Arg(a, 0, cfg.PianoSongs.Keys.FirstOrDefault() ?? "");
             if (!cfg.PianoSongs.TryGetValue(name, out song)) { Msg(p, "PianoMan songs: " + string.Join(", ", cfg.PianoSongs.Keys.ToArray()) + ". Add them in /bca settings, PIANOMAN."); return; }
             var fwd = p.eyes.HeadRay().direction; fwd.y = 0; fwd.Normalize();
@@ -79,7 +90,15 @@
             body.userID = FakeId("pianist" + pianoShows.Count + UnityEngine.Random.Range(0, 99999)); body.UserIDString = body.userID.ToString(); body.displayName = "Pianist"; body.enableSaving = false;
             body.Spawn(); if (body.IsSleeping()) body.EndSleeping(); BasePlayer.bots.Remove(body); body.InitializeHealth(100f, 100f);
             show.Add(body);
-            foreach (var sn in cfg.PianoOutfit) { var it = ItemManager.CreateByName(sn); if (it != null && !it.MoveToContainer(body.inventory.containerWear)) it.Remove(); }
+            if (cfg.PianoKit.Count > 0)
+                foreach (var k in cfg.PianoKit)
+                {
+                    var f = k.Split(':'); if (f.Length < 4) continue; int amt; ulong skin; int.TryParse(f[2], out amt); ulong.TryParse(f[3], out skin);
+                    var it = ItemManager.CreateByName(f[1], Math.Max(1, amt), skin); if (it == null) continue;
+                    var c = f[0] == "wear" ? body.inventory.containerWear : f[0] == "belt" ? body.inventory.containerBelt : body.inventory.containerMain;
+                    if (!it.MoveToContainer(c)) it.Remove();
+                }
+            else foreach (var sn in cfg.PianoOutfit) { var it = ItemManager.CreateByName(sn); if (it != null && !it.MoveToContainer(body.inventory.containerWear)) it.Remove(); }
             body.SendNetworkUpdate();
 
             var length = notes == "" ? 60f : notes.Split(';').Where(n => n.Split(':').Length >= 4).Select(n => { var f = n.Split(':'); return Fl(f[0]) + Fl(f[1]); }).DefaultIfEmpty(0f).Max() + 1.5f;   // shortcut: a vocals-only song plays 60 s
@@ -142,6 +161,8 @@
         {
             list.Add(new SetItem { Key = "cfg.piano.where", Cat = "PIANOMAN", Label = "Plays in", Hint = "Roll call zones (muster). Change them in /zadmin, Players, Roll call.", Kind = "text", Def = "", Str = PianoZonesText, Put = s => { } });
             list.Add(new SetItem { Key = "cfg.piano.when", Cat = "PIANOMAN", Label = "Plays when", Hint = "A random song each time. The schedule comes from roll call (ECONOMY tab).", Kind = "text", Def = "", Str = PianoTimesText, Put = s => { } });
+            list.Add(new SetItem { Key = "cfg.piano.kit", Cat = "PIANOMAN", Label = "His inventory", Hint = "Type /pianotest copy to give him everything you wear and carry (his loot if killed). /pianotest clearkit = outfit list.", Kind = "text", Def = "",
+                Str = () => cfg.PianoKit.Count == 0 ? "outfit list below" : cfg.PianoKit.Count + " items copied from an admin", Put = s => { } });
             list.Add(new SetItem { Key = "cfg.piano.add", Cat = "PIANOMAN", Label = "Add song", Hint = "Type a name (no spaces) and press Enter. Then set its vocals link and notes.", Kind = "text", Str = () => "", Def = "",
                 Put = s => { var n = s.Trim().Replace(" ", "_"); if (n != "" && !cfg.PianoSongs.ContainsKey(n)) cfg.PianoSongs[n] = new PianoSong(); } });
             list.Add(new SetItem { Key = "cfg.piano.remove", Cat = "PIANOMAN", Label = "Remove song", Hint = "Type a song's name and press Enter.", Kind = "text", Str = () => "", Def = "",
