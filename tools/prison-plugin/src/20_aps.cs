@@ -173,7 +173,38 @@
         // an apartment built at the old spot moves (shell, pieces, furniture) to its corner spot
         void SkyMove(Apt a) { MoveRoom(a, OldOrigin(a), Origin(a)); a.SkyV = 2; }
         int FreeSlot() { var used = new HashSet<int>(apsData.Apts.Values.Select(x => x.Slot)); int s = 0; while (used.Contains(s)) s++; return s; }
-        Vector3 InsideSpot(Apt a) { var w = SizeW(a.Size); return Origin(a) + new Vector3((w / 2) * 3f + 1.5f, 0.3f, 2.2f); }
+        // ---------- the player's own floor plan: floor-1 squares (foundation pieces) draw the room, the one main door is its entrance
+        static bool FootMode(IEnumerable<BPiece> ps) { return ps.Any(b => b.F == 1 && b.Piece == "foundation"); }
+        static HashSet<int> FootSet(IEnumerable<BPiece> ps) { return new HashSet<int>(ps.Where(b => b.F == 1 && b.Piece == "foundation").Select(b => b.X * 10 + b.Y)); }
+        static int StepX(int r) { return r == 90 ? 1 : r == 270 ? -1 : 0; }
+        static int StepY(int r) { return r == 0 ? -1 : r == 180 ? 1 : 0; }   // grid row 1 is the north side
+        // cell (x, y) of the menu grid -> centre in room space; edge r of a cell -> offset and wall yaw (same turns as the shell)
+        static Vector3 CellLocal(int n, int x, int y) { return new Vector3(x * 3f + 1.5f, 0f, (n - 1 - y) * 3f + 1.5f); }
+        static Vector3 EdgeOff(int r) { return r == 0 ? new Vector3(0f, 0f, 1.5f) : r == 90 ? new Vector3(1.5f, 0f, 0f) : r == 180 ? new Vector3(0f, 0f, -1.5f) : new Vector3(-1.5f, 0f, 0f); }
+        static float EdgeYaw(int r) { return r == 0 ? 270f : r == 90 ? 0f : r == 180 ? 90f : 180f; }
+        // the entrance: the player's main door (floor plan), else the middle of the south wall
+        void Entrance(Apt a, out int x, out int y, out int r)
+        {
+            int n = SizeW(a.Size); var d = FootMode(a.Pieces) ? a.Pieces.FirstOrDefault(b => b.F == 1 && b.Piece == "maindoor") : null;
+            if (d != null) { x = d.X; y = d.Y; r = d.Rot; return; }
+            x = n / 2; y = n - 1; r = 180;
+        }
+        Vector3 InsideSpot(Apt a) { int x, y, r; Entrance(a, out x, out y, out r); var c = CellLocal(SizeW(a.Size), x, y) - EdgeOff(r) * 0.47f; return Origin(a) + c + new Vector3(0f, 0.3f, 0f); }
+        // which grid cell a world spot is in (floor 1 only), or false
+        bool CellAt(Apt a, Vector3 pos, out int x, out int y)
+        {
+            var q = pos - Origin(a); int n = SizeW(a.Size); x = Mathf.FloorToInt(q.x / 3f); y = n - 1 - Mathf.FloorToInt(q.z / 3f);
+            return q.y < 3f && x >= 0 && y >= 0 && x < n && y < n;
+        }
+        // the squares kept clear inside the entrance: the airlock plus "airclear" squares straight in (no traps at the door)
+        bool InEntranceZone(Vector3 pos, bool airlockOnly)
+        {
+            var a = AptAt(pos); int cx, cy, x, y, r; if (a == null || !CellAt(a, pos, out cx, out cy)) return false;
+            Entrance(a, out x, out y, out r);
+            int clear = airlockOnly ? 0 : Math.Max(0, RI(DoorOf(a), "airclear"));
+            for (int i = 0; i <= clear; i++) if (cx == x - StepX(r) * i && cy == y - StepY(r) * i) return true;
+            return false;
+        }
         Apt AptAt(Vector3 pos)
         {
             if (pos.y < cfg.SkyHeight - 10f) return null;
@@ -192,6 +223,7 @@
             var parts = new List<ShellPart>(); var o = Origin(a); int n = SizeW(a.Size), h = SizeFloors(a.Size);
             var des = DesignOf(a) ?? designs.FirstOrDefault(x => x.Size == a.Size && x.Shown) ?? new Design();
             string wg = des.WallGrade, fg = des.FloorGrade; int gateX = n / 2;
+            if (FootMode(a.Pieces)) return FootShell(a, o, n, h);
             for (int x = 0; x < n; x++) for (int z = 0; z < n; z++)
             {
                 parts.Add(new ShellPart { Key = "f" + x + "_" + z, Prefab = PFloor, Tier = fg, Pos = o + new Vector3(x * 3f + 1.5f, 0f, z * 3f + 1.5f) });
@@ -219,13 +251,56 @@
             parts.Add(new ShellPart { Key = "air_door", Prefab = PGate, Pos = o + new Vector3(gateX * 3f + 1.5f, 0f, 3f), Yaw = 270f, Block = false });
             return parts;
         }
-        // nothing may be placed in the airlock (so no trap waits at the door)
-        bool InAirlock(Vector3 pos)
+        // the room drawn by the player: a floor and a roof over each square, walls on every edge that faces out, for every storey;
+        // the main door's edge gets the gate, its square becomes the airlock (side walls + a cell door on the far side)
+        List<ShellPart> FootShell(Apt a, Vector3 o, int n, int h)
         {
-            var a = AptAt(pos); if (a == null) return false;
-            var q = pos - Origin(a); float gx = SizeW(a.Size) / 2 * 3f;
-            return q.y < 3f && q.x > gx - 0.2f && q.x < gx + 3.2f && q.z < 3.2f;
+            var parts = new List<ShellPart>(); var foot = a.Pieces.Where(b => b.F == 1 && b.Piece == "foundation").ToList(); var set = FootSet(a.Pieces);
+            int ex, ey, er; Entrance(a, out ex, out ey, out er); bool hasDoor = a.Pieces.Any(b => b.F == 1 && b.Piece == "maindoor");
+            if (!hasDoor && foot.Count > 0) { var s0 = foot.OrderByDescending(b => b.Y).ThenBy(b => Math.Abs(b.X - n / 2)).First(); ex = s0.X; ey = s0.Y; er = 180; }   // no door yet: south side of the southmost square
+            foreach (var f in foot)
+            {
+                var c = o + CellLocal(n, f.X, f.Y); string g = f.Tier, z = (n - 1 - f.Y).ToString();
+                parts.Add(new ShellPart { Key = "f" + f.X + "_" + z, Prefab = PFloor, Tier = g, Pos = c });
+                parts.Add(new ShellPart { Key = "r" + f.X + "_" + z + "_" + h, Prefab = PFloor, Tier = g, Pos = c + new Vector3(0f, h * 3f, 0f) });
+                foreach (var r in new[] { 0, 90, 180, 270 })
+                {
+                    if (set.Contains((f.X + StepX(r)) * 10 + f.Y + StepY(r)) && f.X + StepX(r) >= 0 && f.X + StepX(r) < n) continue;   // a square next door: no wall between
+                    bool gate = f.X == ex && f.Y == ey && r == er;
+                    for (int st = 0; st < h; st++)
+                    {
+                        var pos = c + EdgeOff(r) + new Vector3(0f, st * 3f, 0f); string k = "w" + f.X + "_" + f.Y + "_" + r + "_" + st;
+                        parts.Add(new ShellPart { Key = gate && st == 0 ? "gf" : k, Prefab = gate && st == 0 ? PFrame : PWall, Tier = g, Pos = pos, Yaw = EdgeYaw(r) });
+                    }
+                    if (gate)
+                    {
+                        parts.Add(new ShellPart { Key = "gate", Prefab = PGate, Pos = c + EdgeOff(r), Yaw = EdgeYaw(r), Block = false });
+                        parts.Add(new ShellPart { Key = "dark", Prefab = PWall, Tier = "metal", Pos = c + EdgeOff(r) * (1f + 0.22f / 1.5f), Yaw = EdgeYaw(r) });
+                    }
+                }
+            }
+            // the airlock: walls on both sides of the door's square, a cell door into the room on its far side
+            var ac = o + CellLocal(n, ex, ey);
+            foreach (var r in new[] { (er + 90) % 360, (er + 270) % 360 })
+                if (set.Contains((ex + StepX(r)) * 10 + ey + StepY(r))) parts.Add(new ShellPart { Key = "air_" + r, Prefab = PWall, Tier = "metal", Pos = ac + EdgeOff(r), Yaw = EdgeYaw(r) });
+            int ir = (er + 180) % 360;
+            if (set.Contains((ex + StepX(ir)) * 10 + ey + StepY(ir)))
+            {
+                parts.Add(new ShellPart { Key = "air_f", Prefab = PFrame, Tier = "metal", Pos = ac + EdgeOff(ir), Yaw = EdgeYaw(ir) });
+                parts.Add(new ShellPart { Key = "air_door", Prefab = PGate, Pos = ac + EdgeOff(ir), Yaw = EdgeYaw(ir), Block = false });
+            }
+            return parts;
         }
+        // floor-plan pieces are the shell: point them at the shell's entities (hammer upgrades, removal)
+        void LinkFoot(Apt a)
+        {
+            if (!FootMode(a.Pieces)) return; int n = SizeW(a.Size); ulong net;
+            foreach (var b in a.Pieces.Where(b => b.F == 1 && (b.Piece == "foundation" || b.Piece == "maindoor")))
+                if (a.Shell.TryGetValue(b.Piece == "maindoor" ? "gf" : "f" + b.X + "_" + (n - 1 - b.Y), out net)) b.Net = net;
+        }
+        static bool ShellPiece(Apt a, BPiece b) { return b.F == 1 && (b.Piece == "foundation" || b.Piece == "maindoor") && FootMode(a.Pieces); }
+        // nothing may be placed in the airlock (so no trap waits at the door)
+        bool InAirlock(Vector3 pos) { return InEntranceZone(pos, true); }
 
         readonly Dictionary<int, Coroutine> buildRoutines = new Dictionary<int, Coroutine>();
         // spawns what is missing and removes what no longer belongs (an upgrade keeps the floor under the furniture)
@@ -255,6 +330,7 @@
             ulong gate; a.ExitGates.Clear();
             if (a.Shell.TryGetValue("gate", out gate)) { a.Gate = gate; gateByNet[gate] = a.Id; }
             foreach (var kv in a.Shell.Where(x => x.Key.StartsWith("exit"))) { a.ExitGates.Add(kv.Value); gateByNet[kv.Value] = a.Id; }
+            LinkFoot(a);
             buildRoutines.Remove(a.Id);
             AutoZonesFor(a);
             if (moveIn != null && moveIn.IsConnected && !moveIn.IsDead()) { Teleport(moveIn, InsideSpot(a)); if (a.Staging) Msg(moveIn, "Design room ready."); else Msg(moveIn, "Welcome home: " + DoorOf(a).Label + ". The gate takes you back to the street. /myapt manages it."); }
@@ -353,7 +429,18 @@
         }
 
         // the room, its gates and the street doors take no damage
-        object ApsDamage(BaseCombatEntity ent, HitInfo info) { return ent.net != null && protectedNet.Contains(ent.net.ID.Value) ? (object)true : null; }
+        object ApsDamage(BaseCombatEntity ent, HitInfo info)
+        {
+            if (ent.net != null && protectedNet.Contains(ent.net.ID.Value)) return true;
+            // the airlock is a safe zone (door rule "airsafe"): nobody in it gets hurt, nobody in it hurts anyone
+            var vp = ent as BasePlayer; var ap = info.InitiatorPlayer;
+            if (vp != null && ap != null && ent.transform.position.y > cfg.SkyHeight - 10f)
+            {
+                var at = InAirlock(vp.transform.position) ? AptAt(vp.transform.position) : InAirlock(ap.transform.position) ? AptAt(ap.transform.position) : null;
+                if (at != null && RB(DoorOf(at), "airsafe")) return true;
+            }
+            return null;
+        }
 
         // ---------- look at a free door: the rent prompt
         readonly Dictionary<ulong, int> promptDoor = new Dictionary<ulong, int>();
@@ -621,8 +708,7 @@
             if (s == null || s.Virtual == null || s.Virtual.Door != d.Id)
             {
                 var size = DefaultSize(d.Type); var va = new Apt { Door = d.Id, Size = size, Owner = p.userID, OwnerName = p.displayName };
-                foreach (var bp in (designs.FirstOrDefault(x => x.Size == size && x.Shown) ?? new Design()).Plan) va.Pieces.Add(new BPiece { X = bp.X, Y = bp.Y, F = bp.F, Rot = bp.Rot, Piece = bp.Piece, Tier = bp.Tier });
-                builds[p.userID] = s = new BuildSession { Virtual = va, Hint = "Plan your room. The base layout is free; added pieces are paid when you rent." };
+                builds[p.userID] = s = new BuildSession { Virtual = va, Hint = "Draw your room: lay squares on floor 1, then put the door + airlock on an outside edge." };
             }
             AV(p).Door = d.Id; Close(p, "aps_rent"); Open(p, "build_editor");
         }

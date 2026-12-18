@@ -158,3 +158,10 @@ what was NOT tested in game.
 - LVL = wood free, stone/metal/HQM need Mason rank 1/2/3 (skill homestead.mason, effect build.tier, tier II col 0). TierOpen checks it in the editor and BuildUpgrade.
 - CanChangeGrade returns false inside any apartment for non-admins: hand-built blocks stay at their grade.
 - Rent window: red X, summary card with chips. Doors: MOVE LOCK saves to every ticked door; SHIFT + E in /aps select = all map doors of that model; admin FIX LOCK moves the lock of the picked doors (none picked = re-apply locks everywhere).
+
+## Round 6 (2026-12-18): the player's floor plan
+- Floor-1 "foundation" pieces = the room (FootMode / FootSet in 20_aps.cs). FootShell builds a floor + roof per square and walls on every outward edge for each storey (keys f<x>_<z>, r<x>_<z>_<h>, w<x>_<y>_<rot>_<storey>). Rooms without floor-1 squares keep the old full box.
+- One main door per room, floor 1, on an outside edge: it is the only entrance and exit (key "gf" frame + "gate"); its square is the airlock (side walls + inner cell door "air_f"/"air_door"). Entrance(), InsideSpot(), InAirlock() follow it. ShellPiece() pieces aren't spawned by SpawnPieces; LinkFoot() points them at shell nets after BuildRoutine.
+- Door rules: squares (room size, 0 = half the lot), storage (renter's storage points base), airsafe (no damage in the airlock), airclear (squares kept clear behind the airlock, default 2; CanBuild refuses there).
+- Skills: APS tree (was Cell Block). Floor Plan (apt.squares, replaces Decorator), Mason (build.tier), Stash/Hoarder storage.extra now add to the storage budget.
+- Rent planning starts empty; SAVE DESIGN needs squares + the door. Drops are logged to the console as "[build drop]".

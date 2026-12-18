@@ -1572,7 +1572,38 @@ namespace Oxide.Plugins
         // an apartment built at the old spot moves (shell, pieces, furniture) to its corner spot
         void SkyMove(Apt a) { MoveRoom(a, OldOrigin(a), Origin(a)); a.SkyV = 2; }
         int FreeSlot() { var used = new HashSet<int>(apsData.Apts.Values.Select(x => x.Slot)); int s = 0; while (used.Contains(s)) s++; return s; }
-        Vector3 InsideSpot(Apt a) { var w = SizeW(a.Size); return Origin(a) + new Vector3((w / 2) * 3f + 1.5f, 0.3f, 2.2f); }
+        // ---------- the player's own floor plan: floor-1 squares (foundation pieces) draw the room, the one main door is its entrance
+        static bool FootMode(IEnumerable<BPiece> ps) { return ps.Any(b => b.F == 1 && b.Piece == "foundation"); }
+        static HashSet<int> FootSet(IEnumerable<BPiece> ps) { return new HashSet<int>(ps.Where(b => b.F == 1 && b.Piece == "foundation").Select(b => b.X * 10 + b.Y)); }
+        static int StepX(int r) { return r == 90 ? 1 : r == 270 ? -1 : 0; }
+        static int StepY(int r) { return r == 0 ? -1 : r == 180 ? 1 : 0; }   // grid row 1 is the north side
+        // cell (x, y) of the menu grid -> centre in room space; edge r of a cell -> offset and wall yaw (same turns as the shell)
+        static Vector3 CellLocal(int n, int x, int y) { return new Vector3(x * 3f + 1.5f, 0f, (n - 1 - y) * 3f + 1.5f); }
+        static Vector3 EdgeOff(int r) { return r == 0 ? new Vector3(0f, 0f, 1.5f) : r == 90 ? new Vector3(1.5f, 0f, 0f) : r == 180 ? new Vector3(0f, 0f, -1.5f) : new Vector3(-1.5f, 0f, 0f); }
+        static float EdgeYaw(int r) { return r == 0 ? 270f : r == 90 ? 0f : r == 180 ? 90f : 180f; }
+        // the entrance: the player's main door (floor plan), else the middle of the south wall
+        void Entrance(Apt a, out int x, out int y, out int r)
+        {
+            int n = SizeW(a.Size); var d = FootMode(a.Pieces) ? a.Pieces.FirstOrDefault(b => b.F == 1 && b.Piece == "maindoor") : null;
+            if (d != null) { x = d.X; y = d.Y; r = d.Rot; return; }
+            x = n / 2; y = n - 1; r = 180;
+        }
+        Vector3 InsideSpot(Apt a) { int x, y, r; Entrance(a, out x, out y, out r); var c = CellLocal(SizeW(a.Size), x, y) - EdgeOff(r) * 0.47f; return Origin(a) + c + new Vector3(0f, 0.3f, 0f); }
+        // which grid cell a world spot is in (floor 1 only), or false
+        bool CellAt(Apt a, Vector3 pos, out int x, out int y)
+        {
+            var q = pos - Origin(a); int n = SizeW(a.Size); x = Mathf.FloorToInt(q.x / 3f); y = n - 1 - Mathf.FloorToInt(q.z / 3f);
+            return q.y < 3f && x >= 0 && y >= 0 && x < n && y < n;
+        }
+        // the squares kept clear inside the entrance: the airlock plus "airclear" squares straight in (no traps at the door)
+        bool InEntranceZone(Vector3 pos, bool airlockOnly)
+        {
+            var a = AptAt(pos); int cx, cy, x, y, r; if (a == null || !CellAt(a, pos, out cx, out cy)) return false;
+            Entrance(a, out x, out y, out r);
+            int clear = airlockOnly ? 0 : Math.Max(0, RI(DoorOf(a), "airclear"));
+            for (int i = 0; i <= clear; i++) if (cx == x - StepX(r) * i && cy == y - StepY(r) * i) return true;
+            return false;
+        }
         Apt AptAt(Vector3 pos)
         {
             if (pos.y < cfg.SkyHeight - 10f) return null;
@@ -1591,6 +1622,7 @@ namespace Oxide.Plugins
             var parts = new List<ShellPart>(); var o = Origin(a); int n = SizeW(a.Size), h = SizeFloors(a.Size);
             var des = DesignOf(a) ?? designs.FirstOrDefault(x => x.Size == a.Size && x.Shown) ?? new Design();
             string wg = des.WallGrade, fg = des.FloorGrade; int gateX = n / 2;
+            if (FootMode(a.Pieces)) return FootShell(a, o, n, h);
             for (int x = 0; x < n; x++) for (int z = 0; z < n; z++)
             {
                 parts.Add(new ShellPart { Key = "f" + x + "_" + z, Prefab = PFloor, Tier = fg, Pos = o + new Vector3(x * 3f + 1.5f, 0f, z * 3f + 1.5f) });
@@ -1618,13 +1650,56 @@ namespace Oxide.Plugins
             parts.Add(new ShellPart { Key = "air_door", Prefab = PGate, Pos = o + new Vector3(gateX * 3f + 1.5f, 0f, 3f), Yaw = 270f, Block = false });
             return parts;
         }
-        // nothing may be placed in the airlock (so no trap waits at the door)
-        bool InAirlock(Vector3 pos)
+        // the room drawn by the player: a floor and a roof over each square, walls on every edge that faces out, for every storey;
+        // the main door's edge gets the gate, its square becomes the airlock (side walls + a cell door on the far side)
+        List<ShellPart> FootShell(Apt a, Vector3 o, int n, int h)
         {
-            var a = AptAt(pos); if (a == null) return false;
-            var q = pos - Origin(a); float gx = SizeW(a.Size) / 2 * 3f;
-            return q.y < 3f && q.x > gx - 0.2f && q.x < gx + 3.2f && q.z < 3.2f;
+            var parts = new List<ShellPart>(); var foot = a.Pieces.Where(b => b.F == 1 && b.Piece == "foundation").ToList(); var set = FootSet(a.Pieces);
+            int ex, ey, er; Entrance(a, out ex, out ey, out er); bool hasDoor = a.Pieces.Any(b => b.F == 1 && b.Piece == "maindoor");
+            if (!hasDoor && foot.Count > 0) { var s0 = foot.OrderByDescending(b => b.Y).ThenBy(b => Math.Abs(b.X - n / 2)).First(); ex = s0.X; ey = s0.Y; er = 180; }   // no door yet: south side of the southmost square
+            foreach (var f in foot)
+            {
+                var c = o + CellLocal(n, f.X, f.Y); string g = f.Tier, z = (n - 1 - f.Y).ToString();
+                parts.Add(new ShellPart { Key = "f" + f.X + "_" + z, Prefab = PFloor, Tier = g, Pos = c });
+                parts.Add(new ShellPart { Key = "r" + f.X + "_" + z + "_" + h, Prefab = PFloor, Tier = g, Pos = c + new Vector3(0f, h * 3f, 0f) });
+                foreach (var r in new[] { 0, 90, 180, 270 })
+                {
+                    if (set.Contains((f.X + StepX(r)) * 10 + f.Y + StepY(r)) && f.X + StepX(r) >= 0 && f.X + StepX(r) < n) continue;   // a square next door: no wall between
+                    bool gate = f.X == ex && f.Y == ey && r == er;
+                    for (int st = 0; st < h; st++)
+                    {
+                        var pos = c + EdgeOff(r) + new Vector3(0f, st * 3f, 0f); string k = "w" + f.X + "_" + f.Y + "_" + r + "_" + st;
+                        parts.Add(new ShellPart { Key = gate && st == 0 ? "gf" : k, Prefab = gate && st == 0 ? PFrame : PWall, Tier = g, Pos = pos, Yaw = EdgeYaw(r) });
+                    }
+                    if (gate)
+                    {
+                        parts.Add(new ShellPart { Key = "gate", Prefab = PGate, Pos = c + EdgeOff(r), Yaw = EdgeYaw(r), Block = false });
+                        parts.Add(new ShellPart { Key = "dark", Prefab = PWall, Tier = "metal", Pos = c + EdgeOff(r) * (1f + 0.22f / 1.5f), Yaw = EdgeYaw(r) });
+                    }
+                }
+            }
+            // the airlock: walls on both sides of the door's square, a cell door into the room on its far side
+            var ac = o + CellLocal(n, ex, ey);
+            foreach (var r in new[] { (er + 90) % 360, (er + 270) % 360 })
+                if (set.Contains((ex + StepX(r)) * 10 + ey + StepY(r))) parts.Add(new ShellPart { Key = "air_" + r, Prefab = PWall, Tier = "metal", Pos = ac + EdgeOff(r), Yaw = EdgeYaw(r) });
+            int ir = (er + 180) % 360;
+            if (set.Contains((ex + StepX(ir)) * 10 + ey + StepY(ir)))
+            {
+                parts.Add(new ShellPart { Key = "air_f", Prefab = PFrame, Tier = "metal", Pos = ac + EdgeOff(ir), Yaw = EdgeYaw(ir) });
+                parts.Add(new ShellPart { Key = "air_door", Prefab = PGate, Pos = ac + EdgeOff(ir), Yaw = EdgeYaw(ir), Block = false });
+            }
+            return parts;
         }
+        // floor-plan pieces are the shell: point them at the shell's entities (hammer upgrades, removal)
+        void LinkFoot(Apt a)
+        {
+            if (!FootMode(a.Pieces)) return; int n = SizeW(a.Size); ulong net;
+            foreach (var b in a.Pieces.Where(b => b.F == 1 && (b.Piece == "foundation" || b.Piece == "maindoor")))
+                if (a.Shell.TryGetValue(b.Piece == "maindoor" ? "gf" : "f" + b.X + "_" + (n - 1 - b.Y), out net)) b.Net = net;
+        }
+        static bool ShellPiece(Apt a, BPiece b) { return b.F == 1 && (b.Piece == "foundation" || b.Piece == "maindoor") && FootMode(a.Pieces); }
+        // nothing may be placed in the airlock (so no trap waits at the door)
+        bool InAirlock(Vector3 pos) { return InEntranceZone(pos, true); }
 
         readonly Dictionary<int, Coroutine> buildRoutines = new Dictionary<int, Coroutine>();
         // spawns what is missing and removes what no longer belongs (an upgrade keeps the floor under the furniture)
@@ -1654,6 +1729,7 @@ namespace Oxide.Plugins
             ulong gate; a.ExitGates.Clear();
             if (a.Shell.TryGetValue("gate", out gate)) { a.Gate = gate; gateByNet[gate] = a.Id; }
             foreach (var kv in a.Shell.Where(x => x.Key.StartsWith("exit"))) { a.ExitGates.Add(kv.Value); gateByNet[kv.Value] = a.Id; }
+            LinkFoot(a);
             buildRoutines.Remove(a.Id);
             AutoZonesFor(a);
             if (moveIn != null && moveIn.IsConnected && !moveIn.IsDead()) { Teleport(moveIn, InsideSpot(a)); if (a.Staging) Msg(moveIn, "Design room ready."); else Msg(moveIn, "Welcome home: " + DoorOf(a).Label + ". The gate takes you back to the street. /myapt manages it."); }
@@ -1752,7 +1828,18 @@ namespace Oxide.Plugins
         }
 
         // the room, its gates and the street doors take no damage
-        object ApsDamage(BaseCombatEntity ent, HitInfo info) { return ent.net != null && protectedNet.Contains(ent.net.ID.Value) ? (object)true : null; }
+        object ApsDamage(BaseCombatEntity ent, HitInfo info)
+        {
+            if (ent.net != null && protectedNet.Contains(ent.net.ID.Value)) return true;
+            // the airlock is a safe zone (door rule "airsafe"): nobody in it gets hurt, nobody in it hurts anyone
+            var vp = ent as BasePlayer; var ap = info.InitiatorPlayer;
+            if (vp != null && ap != null && ent.transform.position.y > cfg.SkyHeight - 10f)
+            {
+                var at = InAirlock(vp.transform.position) ? AptAt(vp.transform.position) : InAirlock(ap.transform.position) ? AptAt(ap.transform.position) : null;
+                if (at != null && RB(DoorOf(at), "airsafe")) return true;
+            }
+            return null;
+        }
 
         // ---------- look at a free door: the rent prompt
         readonly Dictionary<ulong, int> promptDoor = new Dictionary<ulong, int>();
@@ -2020,8 +2107,7 @@ namespace Oxide.Plugins
             if (s == null || s.Virtual == null || s.Virtual.Door != d.Id)
             {
                 var size = DefaultSize(d.Type); var va = new Apt { Door = d.Id, Size = size, Owner = p.userID, OwnerName = p.displayName };
-                foreach (var bp in (designs.FirstOrDefault(x => x.Size == size && x.Shown) ?? new Design()).Plan) va.Pieces.Add(new BPiece { X = bp.X, Y = bp.Y, F = bp.F, Rot = bp.Rot, Piece = bp.Piece, Tier = bp.Tier });
-                builds[p.userID] = s = new BuildSession { Virtual = va, Hint = "Plan your room. The base layout is free; added pieces are paid when you rent." };
+                builds[p.userID] = s = new BuildSession { Virtual = va, Hint = "Draw your room: lay squares on floor 1, then put the door + airlock on an outside edge." };
             }
             AV(p).Door = d.Id; Close(p, "aps_rent"); Open(p, "build_editor");
         }
@@ -3220,6 +3306,10 @@ namespace Oxide.Plugins
             "APARTMENT|vip|VIP players only|A|bool|off||",
             "APARTMENT|npc|NPC home (never for rent)|A|bool|off||",
             "APARTMENT|pieces|Building piece limit|A|int|0|0,20,40,60,80,100,150,200|0 = server default (Pieces per home). Skills add to it.",
+            "APARTMENT|squares|Room size (floor squares)|A|int|0|0,4,6,8,12,16,20,24,32,48,64|0 = half the lot. The Floor Plan skill adds more.",
+            "APARTMENT|storage|Storage points for the renter|A|int|0|0,10,20,30,50,80,120,200|0 = server default (/limits). Storage skills add to it.",
+            "APARTMENT|airsafe|Airlock is a safe zone|A|bool|on||Nobody in the airlock gets hurt or hurts anyone.",
+            "APARTMENT|airclear|Squares kept clear behind the airlock|A|int|2|0,1,2,3|Nothing can be placed there: no traps at the door.",
             "APARTMENT|keys|Keys the renter can give|A|int|5|0,1,2,3,5,8,10|",
             "APARTMENT|pin|Ally PIN allowed|A|bool|on||",
             "APARTMENT|party|Team walks in without a key|A|bool|on||",
@@ -4192,7 +4282,7 @@ namespace Oxide.Plugins
             switch (w)
             {
                 case "": s.Hint = "Pick a piece, then click the grid."; Open(p, "build_editor"); return;
-                case "piece": if (Palette.Contains(Arg(a, 1))) { s.Piece = Arg(a, 1); s.Tool = "place"; s.Hint = ""; } break;
+                case "piece": if (Palette.Contains(Arg(a, 1))) { s.Piece = Arg(a, 1); s.Tool = "place"; s.Hint = PaletteName(s.Piece) + " selected: click a square on the grid, or drag it there."; } break;
                 case "tier":
                     if (!Tiers.Contains(Arg(a, 1))) break;
                     if (!TierOpen(p, Arg(a, 1))) { s.Hint = "LVL " + (Array.IndexOf(Tiers, Arg(a, 1)) + 1) + " " + TierName(Arg(a, 1)) + " is locked: learn Mason rank " + Array.IndexOf(Tiers, Arg(a, 1)) + " (Cell Block skills, /skills)."; break; }
@@ -4212,6 +4302,11 @@ namespace Oxide.Plugins
                     if (Now() - s.ClearArm > 5) { s.ClearArm = Now(); s.Hint = "Click CLEAR again to drop all " + s.Plan.Count + " planned pieces."; break; }
                     s.Plan.Clear(); s.Remove.Clear(); s.Hint = "Plan cleared."; break;
                 case "review":
+                {
+                    var all0 = PlanAll(s, apt);
+                    if (s.Virtual != null && !FootMode(all0)) { s.Hint = "Draw your room first: lay squares on floor 1."; break; }
+                    if (FootMode(all0) && !all0.Any(b => b.F == 1 && b.Piece == "maindoor")) { s.Hint = "Add the door + airlock on an outside edge: it is the only way in and out."; break; }
+                }
                     if (s.Virtual != null) { s.Saved = true; s.Hint = ""; Close(p, "build_hud"); CloseTop(p); AV(p).Door = s.Virtual.Door; Open(p, "aps_rent"); Msg(p, "Design saved. Check the price and press RENT."); return; }
                     Open(p, "build_confirm"); return;
                 case "confirm": BuildConfirm(p, s, apt); return;
@@ -4255,26 +4350,49 @@ namespace Oxide.Plugins
             if (planCount >= pmax) { s.Hint = "Piece limit reached (" + pmax + "). Skills or VIP doors allow more."; return; }
             if (!TierOpen(p, s.Tier)) { s.Hint = TierName(s.Tier) + " is locked: pick an open LVL."; return; }
             if (s.Virtual != null && PlanCost(s) + PieceCost(s.Piece, s.Tier) + DownPayment(p, s.Virtual) > D(p).Cash) { s.Hint = "You can't afford that with the first rent: " + Money(D(p).Cash) + " cash."; return; }
-            if ((s.Piece == "foundation" || s.Piece == "triangle" || s.Piece == "floor") && s.Floor == 1) { s.Hint = "Floor 1 has its floor already. Place stairs, then +FLOOR to lay squares upstairs."; return; }
-            if (edge)
+            var all = PlanAll(s, apt); var foot = FootSet(all); bool fm = foot.Count > 0; int key = x * 10 + y;
+            if (EntranceCell(all, ClearOf(apt), x, y) && s.Piece != "maindoor" && s.Floor == 1) { s.Hint = "The entrance stays clear: nothing goes in the airlock or the first squares behind it."; return; }
+            if (s.Piece == "foundation" && s.Floor == 1)
             {
-                // which edge: rotation picks it; the outer wall of the lot is already there
-                bool outer = (s.Rot == 0 && y == 0) || (s.Rot == 180 && y == n - 1) || (s.Rot == 90 && x == n - 1) || (s.Rot == 270 && x == 0);
-                if (outer) { s.Hint = "That edge is the outer wall. Rotate (R) to pick an inside edge."; return; }
-                if (PlannedOrBuilt(s, apt, x, y, s.Floor, true, s.Rot) != null) { s.Hint = "There is already something on the " + Facing(s.Rot) + " edge."; return; }
-                if (s.Piece == "maindoor" && s.Plan.Count(b => b.Piece == "maindoor") + (apt != null ? apt.Pieces.Count(b => b.Piece == "maindoor") : 0) >= 4) { s.Hint = "At most 4 doors."; return; }
+                if (foot.Contains(key)) { s.Hint = "That square is already part of your room."; return; }
+                int sq = SquaresMax(p, apt);
+                if (foot.Count >= sq) { s.Hint = "Your room is at its size limit: " + sq + " squares. The Floor Plan skill (APS tree) adds more."; return; }
+                if (fm && !new[] { 0, 90, 180, 270 }.Any(r => foot.Contains((x + StepX(r)) * 10 + y + StepY(r)))) { s.Hint = "Squares must touch your room: put it next to one you already have."; return; }
+            }
+            else if (s.Piece == "triangle" && s.Floor == 1) { s.Hint = "Triangles go upstairs (floor 2+). Floor 1 is drawn with squares."; return; }
+            else if (s.Piece == "maindoor")
+            {
+                if (s.Floor != 1) { s.Hint = "The door + airlock is your entrance: it goes on floor 1."; return; }
+                if (!foot.Contains(key)) { s.Hint = "Lay squares first, then put the door on a square at the outside edge of your room."; return; }
+                var outs = new[] { 0, 90, 180, 270 }.Where(r => !foot.Contains((x + StepX(r)) * 10 + y + StepY(r))).ToList();
+                if (outs.Count == 0) { s.Hint = "That square is inside the room. The door goes on an outside edge."; return; }
+                if (!foot.Contains((x - StepX(outs.Contains(s.Rot) ? s.Rot : outs[0])) * 10 + y - StepY(outs.Contains(s.Rot) ? s.Rot : outs[0]))) { s.Hint = "Behind the airlock must be a square of your room (the door opens into it)."; return; }
+                s.Rot = outs.Contains(s.Rot) ? s.Rot : outs[0];   // face out by itself; R picks another outside edge
+                var old = s.Plan.FirstOrDefault(b => b.Piece == "maindoor");
+                if (old != null) s.Plan.Remove(old);
+                else if (apt != null && apt.Pieces.Any(b => b.Piece == "maindoor" && !s.Remove.Contains(b))) { foreach (var b0 in apt.Pieces.Where(b => b.Piece == "maindoor" && !s.Remove.Contains(b)).ToList()) s.Remove.Add(b0); }
+                s.Plan.Add(new BPiece { X = x, Y = y, F = 1, Rot = s.Rot, Piece = "maindoor", Tier = s.Tier });
+                s.Hint = "Entrance at " + (char)('A' + x) + (y + 1) + ", facing " + Facing(s.Rot) + ". One door is the way in and out.";
+                return;
             }
             else
             {
-                if (PlannedOrBuilt(s, apt, x, y, s.Floor, false, 0) != null) { s.Hint = "This cell already has a floor piece. Remove it first."; return; }
+                if (fm && !foot.Contains(key)) { s.Hint = "Outside your room. Squares on floor 1 decide where the room is."; return; }
+                if (!fm && s.Floor == 1) { s.Hint = "Lay squares on floor 1 first: they draw your room."; return; }
+            }
+            if (!edge)
+            {
+                if (PlannedOrBuilt(s, apt, x, y, s.Floor, false, 0) != null && !(s.Piece == "stairs" && s.Floor == 1)) { s.Hint = "This cell already has a floor piece. Remove it first."; return; }
+                if (s.Piece == "stairs" && all.Any(b => b.X == x && b.Y == y && b.F == s.Floor && b.Piece == "stairs")) { s.Hint = "Stairs are already here."; return; }
                 if (s.Piece == "stairs" && s.Floor >= (apt != null ? SizeFloors(apt.Size) : 3)) { s.Hint = "Stairs need a floor above. Your top floor has none."; return; }
                 if (s.Floor > 1 && PlannedOrBuilt(s, apt, x, y, s.Floor - 1, false, 0) is BPiece below && below.Piece == "stairs") { s.Hint = "Stairs come up here: leave this cell open."; return; }
             }
-            s.Plan.Add(new BPiece { X = x, Y = y, F = s.Floor, Rot = edge ? s.Rot : s.Rot, Piece = s.Piece, Tier = s.Tier });
+            s.Plan.Add(new BPiece { X = x, Y = y, F = s.Floor, Rot = s.Rot, Piece = s.Piece, Tier = s.Tier });
             s.Hint = PieceName(s.Piece) + " planned at " + (char)('A' + x) + (y + 1) + (edge ? " (" + Facing(s.Rot) + " edge)" : "") + ".";
         }
 
         int PieceCount(BuildSession s, Apt apt) { return s.Plan.Count + (apt == null ? 0 : apt.Pieces.Count(b => (b.Net != 0 || apt == s.Virtual) && !s.Remove.Contains(b))); }
+        static bool ShellPieceKind(BPiece b) { return b.F == 1 && (b.Piece == "foundation" || b.Piece == "maindoor"); }
         long PlanCost(BuildSession s) { return s.Plan.Sum(b => (long)PieceCost(b.Piece, b.Tier)); }
         long RemoveRefund(BuildSession s) { if (s.Virtual != null) return 0; return s.Remove.Sum(b => (long)PieceCost(b.Piece, b.Tier)) * cfg.RefundPct / 100; }
 
@@ -4286,11 +4404,13 @@ namespace Oxide.Plugins
             long cost = PlanCost(s), refund = RemoveRefund(s);
             if (cost > refund && !TakeCash(p, cost - refund, "build")) { Msg(p, "Not enough cash: the build costs " + Money(cost - refund) + "."); return; }
             if (refund > cost) GiveCash(p, refund - cost, "build refund");
-            foreach (var b in s.Remove) { KillPiece(b); apt.Pieces.Remove(b); }
+            bool shell = FootMode(apt.Pieces) || s.Plan.Any(b => ShellPieceKind(b)) || s.Remove.Any(b => ShellPieceKind(b));
+            foreach (var b in s.Remove) { if (!ShellPieceKind(b)) KillPiece(b); apt.Pieces.Remove(b); }   // shell parts go when the shell is rebuilt
             var add = s.Plan.ToList(); apt.Pieces.AddRange(add);
             lastBuild[p.userID] = new KeyValuePair<int, long>(add.Count, cost - refund);
             s.Plan.Clear(); s.Remove.Clear(); s.Hint = "";
             SpawnPieces(apt, add);
+            if (shell) BuildShell(apt, null);
             AptLog(apt, "Built " + add.Count + " pieces|-" + Money(Math.Max(0, cost - refund)));
             Close(p, "build_hud"); builds.Remove(p.userID);
             Open(p, "build_done");
@@ -4310,6 +4430,7 @@ namespace Oxide.Plugins
             foreach (var b in list)
             {
                 if (unloading) yield break;
+                if (ShellPiece(a, b)) continue;   // floor-plan squares and the entrance door are built by the shell
                 var c = CellCentre(a, b.X, b.Y, b.F); var g = GradeEnum(b.Tier);
                 BaseEntity e = null, e2 = null;
                 try
@@ -4371,6 +4492,12 @@ namespace Oxide.Plugins
             if (!TakeCash(p, diff, "upgrade")) { Msg(p, "Upgrading costs " + Money(diff) + "."); return; }
             var e = BaseNetworkable.serverEntities.Find(new NetworkableId(b.Net)) as BuildingBlock;
             if (e != null) { e.SetGrade(GradeEnum(tier)); e.SetHealthToMax(); e.SendNetworkUpdate(); }
+            if (b.F == 1 && b.Piece == "foundation" && FootMode(apt.Pieces))   // a floor-plan square: its walls and roof come along
+            {
+                string zz = (SizeW(apt.Size) - 1 - b.Y).ToString();
+                foreach (var kv in apt.Shell.Where(k => k.Key.StartsWith("w" + b.X + "_" + b.Y + "_") || k.Key.StartsWith("r" + b.X + "_" + zz + "_")))
+                { var we = BaseNetworkable.serverEntities.Find(new NetworkableId(kv.Value)) as BuildingBlock; if (we != null) { we.SetGrade(GradeEnum(tier)); we.SetHealthToMax(); we.SendNetworkUpdate(); } }
+            }
             b.Tier = tier; Msg(p, PieceName(b.Piece) + " upgraded to " + TierName(tier) + (diff > 0 ? " for " + Money(diff) : "") + ".");
             Refresh(p, "build_upgrade");
         }
@@ -4388,8 +4515,32 @@ namespace Oxide.Plugins
         bool HasStairs(BuildSession s, Apt apt, int f) { return s.Plan.Any(b => b.F == f && b.Piece == "stairs") || (apt != null && apt.Pieces.Any(b => b.F == f && b.Piece == "stairs" && !s.Remove.Contains(b))); }
         bool FloorOpen(BuildSession s, Apt apt, int f) { int max = apt != null ? SizeFloors(apt.Size) : 3; return f == 1 || (f <= max && HasStairs(s, apt, f - 1) && FloorOpen(s, apt, f - 1)); }
         // drop planned pieces on floors that lost their stairs (so nothing floats)
+        // built (minus removals) + planned pieces
+        List<BPiece> PlanAll(BuildSession s, Apt apt) { return (apt != null ? apt.Pieces.Where(b => !s.Remove.Contains(b)) : Enumerable.Empty<BPiece>()).Concat(s.Plan).ToList(); }
+        // the airlock square and the squares straight behind it (door rule "airclear", default 2)
+        int ClearOf(Apt apt) { var d = apt != null ? DoorOf(apt) : null; return d != null && d.Id != 0 ? Math.Max(0, RI(d, "airclear")) : 2; }
+        bool EntranceCell(List<BPiece> all, int clear, int x, int y)
+        {
+            var d = all.FirstOrDefault(b => b.F == 1 && b.Piece == "maindoor"); if (d == null) return false;
+            for (int i = 0; i <= clear; i++) if (x == d.X - StepX(d.Rot) * i && y == d.Y - StepY(d.Rot) * i) return true;
+            return false;
+        }
+        // how many floor squares the room may have: door rule "squares" (0 = half the lot), plus the Floor Plan skill, at most the whole lot
+        int SquaresMax(BasePlayer p, Apt apt)
+        {
+            int n = apt != null ? SizeW(apt.Size) : 8; AptDoor d = apt != null ? DoorOf(apt) : null;
+            int b0 = d != null && d.Id != 0 && RI(d, "squares") > 0 ? RI(d, "squares") : Math.Max(4, n * n / 2);
+            return Math.Min(n * n, b0 + (int)Effect(p.userID, "apt.squares"));
+        }
         void BuildPrune(BuildSession s, Apt apt)
         {
+            // squares gone: the door and the upstairs pieces over them go too
+            var foot = FootSet(PlanAll(s, apt));
+            if (foot.Count > 0)
+            {
+                int k = s.Plan.RemoveAll(b => (b.Piece == "maindoor" && (!foot.Contains(b.X * 10 + b.Y) || foot.Contains((b.X + StepX(b.Rot)) * 10 + b.Y + StepY(b.Rot)))) || (b.F > 1 && !foot.Contains(b.X * 10 + b.Y)) || (b.F == 1 && b.Piece == "stairs" && !foot.Contains(b.X * 10 + b.Y)));
+                if (k > 0) s.Hint += "  " + k + " planned piece(s) off your room were dropped.";
+            }
             int n = s.Plan.RemoveAll(b => b.F > 1 && !FloorOpen(s, apt, b.F));
             if (n > 0) s.Hint += "  " + n + " planned piece(s) upstairs dropped: no stairs lead there.";
             if (!FloorOpen(s, apt, s.Floor)) s.Floor = 1;
@@ -4430,11 +4581,12 @@ namespace Oxide.Plugins
             for (int i = 0; i < Palette.Length; i++)
             {
                 var pc = Palette[i]; bool on = s.Piece == pc && s.Tool == "place"; float y0 = 32 + i * 70; var t = BeL + ".p" + i;
-                AaBtn(o, t, BeL + ".lp", 8, y0, 212, y0 + 64, "bcp.c build piece " + pc, on ? "0.3 0.18 0.12 1" : "0.16 0.152 0.142 1", "", 10, PmText);
+                AaBtn(o, t, BeL + ".lp", 8, y0, 212, y0 + 64, "bcp.c build piece " + pc, on ? "0.36 0.2 0.12 1" : "0.16 0.152 0.142 1", "", 10, PmText);
                 var b = t + ".b"; int price; cfg.PiecePrice.TryGetValue(pc, out price);
-                o.Add(E(t + ".bx", b, Img("0.07 0.075 0.08 1") + "," + Rt(8, 8, 56, 56)));
+                o.Add(E(t + ".bx", b, Img("0.07 0.075 0.08 1") + "," + Slot("bpiece") + "," + Rt(8, 8, 56, 56)));   // the stack sits in a slot: dropped back here = nothing happens
+                if (on) { o.Add(E(t + ".sel", b, Img(PmAcc) + "," + Rt(0, 10, 4, 54))); o.Add(E(t + ".st", b, Tx("SELECTED", 9, PmAcc, "MiddleRight") + "," + Rt(120, 34, 200, 52))); }
                 // a stack of copies: drag the top one onto the grid, the next one waits underneath
-                for (int k = 0; k < 3; k++) PieceGlyph(o, "bcp.build_editor.dg." + pc + "." + k, b, pc, 14, 14, 36, TierColor(s.Tier), Drag("bpiece"));
+                for (int k = 0; k < 3; k++) PieceGlyph(o, "bcp.build_editor.dg." + pc + "." + k, t + ".bx", pc, 6, 6, 36, TierColor(s.Tier), Drag("bpiece"));
                 o.Add(E(t + ".n", b, Tx(PaletteName(pc), 13, on ? PmAcc : PmText) + "," + Rt(64, 10, 204, 32)));
                 o.Add(E(t + ".c", b, Tx(Money(price) + " + " + TierName(s.Tier) + " " + Money(PieceCost(pc, s.Tier) - price), 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(64, 32, 204, 52)));
                 if (pc == "stairs") o.Add(E(t + ".x", b, Tx("opens +FLOOR", 9, AaGold, "MiddleRight") + "," + Rt(120, 10, 200, 32)));
@@ -4448,8 +4600,12 @@ namespace Oxide.Plugins
             o.Add(E(BeL + ".lv", BeL + ".lp", Tx(count + " / " + pmax, 12, count >= pmax ? PmRed : PmText, "MiddleRight") + "," + Rt(100, 376, 210, 396)));
             AaBtn(o, BeL + ".lt", BeL + ".lp", 8, 400, 212, 410, "", "0.07 0.075 0.08 1", "", 8, PmText);
             if (frac > 0.02f) AaBtn(o, BeL + ".lf", BeL + ".lp", 8, 400, 8 + Math.Max(10, 204 * frac), 410, "", count >= pmax ? PmRed : AaGold, "", 8, PmText);
-            o.Add(E(BeL + ".tip", BeL + ".lp", Tx("Lay out the room from outside: squares and triangles are floors upstairs, a door comes with its airlock walls, stairs open the next floor.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 426, 210, 482)));
-            o.Add(E(BeL + ".tip2", BeL + ".lp", Tx("What you put inside later is yours to fill in.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 484, 210, 520)));
+            var allP = PlanAll(s, apt); var foot = FootSet(allP); bool fm = foot.Count > 0; int sqMax = SquaresMax(p, apt);
+            o.Add(E(BeL + ".qh", BeL + ".lp", Tx("ROOM SIZE", 10, PmDim) + "," + Rt(12, 418, 120, 434)));
+            o.Add(E(BeL + ".qv", BeL + ".lp", Tx(foot.Count + " / " + sqMax + " squares", 12, foot.Count >= sqMax ? PmRed : PmText, "MiddleRight") + "," + Rt(80, 416, 210, 436)));
+            o.Add(E(BeL + ".tip", BeL + ".lp", Tx("1. Lay squares on floor 1: walls and roof follow them.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 446, 210, 474)));
+            o.Add(E(BeL + ".tip2", BeL + ".lp", Tx("2. Put the door + airlock on an outside edge. It is the only way in and out.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 476, 210, 504)));
+            o.Add(E(BeL + ".tip3", BeL + ".lp", Tx("3. Stairs open the next floor. Inside is yours to fill later.", 10, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(12, 506, 210, 534)));
             // ---- centre: floor tabs, grid, status
             int floors = apt != null ? SizeFloors(apt.Size) : 3;
             for (int f = 1; f <= 3; f++)
@@ -4467,8 +4623,9 @@ namespace Oxide.Plugins
             {
                 float cx = BeGx + x * BeCell, cy = BeGy + y * BeCell; var c = BeL + ".g" + x + "_" + y;
                 if (x >= n || y >= n) { o.Add(E(c, BeF, Img("0.06 0.066 0.074 1") + "," + Rt(cx + 1.5f, cy + 1.5f, cx + BeCell - 1.5f, cy + BeCell - 1.5f))); continue; }
+                if (fm && s.Floor > 1 && !foot.Contains(x * 10 + y)) { o.Add(E(c, BeF, Img("0.06 0.066 0.074 1") + "," + Rt(cx + 1.5f, cy + 1.5f, cx + BeCell - 1.5f, cy + BeCell - 1.5f))); continue; }
                 var here = all.Where(kv => kv.Key.X == x && kv.Key.Y == y && kv.Key.F == s.Floor).ToList();
-                var floor = here.FirstOrDefault(kv => !IsEdge(kv.Key.Piece));
+                var floor = here.FirstOrDefault(kv => kv.Key.Piece == "stairs"); if (floor.Key == null) floor = here.FirstOrDefault(kv => !IsEdge(kv.Key.Piece));   // stairs on a square: show the stairs
                 var below = s.Floor > 1 ? all.FirstOrDefault(kv => kv.Key.X == x && kv.Key.Y == y && kv.Key.F == s.Floor - 1 && kv.Key.Piece == "stairs") : default(KeyValuePair<BPiece, bool>);
                 bool last = s.LastX == x && s.LastY == y;
                 o.Add(E(c, BeF, Slot("bpiece") + "," + Rt(cx + 1.5f, cy + 1.5f, cx + BeCell - 1.5f, cy + BeCell - 1.5f)));   // drop target; Rust paints slots dark, the cell button on top hides that
@@ -4482,7 +4639,17 @@ namespace Oxide.Plugins
                     else o.Add(E(c + ".fp", c, Img(col) + "," + Rt(3, 3, w - 3, w - 3)));
                     if (!floor.Value) o.Add(E(c + ".pl", c, Img(AaGold) + "," + Rt(w - 10, 3, w - 3, 10)));   // gold corner = planned, not built yet
                 }
-                else if (below.Key != null) o.Add(E(c + ".up", c, Tx("STAIRS\nUP", 9, AaGold, "MiddleCenter") + "," + Full()));
+                else if (below.Key != null) o.Add(E(c + ".up", c, Tx("STAIRS UP", 9, AaGold, "MiddleCenter") + "," + Full()));
+                if (s.Floor == 1 && EntranceCell(allP, ClearOf(apt), x, y))
+                {
+                    bool air = here.Any(k => k.Key.Piece == "maindoor");
+                    o.Add(E(c + ".ez", c, Img(air ? "0.35 0.55 0.75 0.35" : "0.8 0.28 0.22 0.4") + "," + Rt(3, 3, w - 3, w - 3)));
+                    o.Add(E(c + ".ezt", c, Tx(air ? "AIRLOCK" : "CLEAR", 9, "1 1 1 0.95", "MiddleCenter") + "," + Full()));
+                }
+                if (fm && foot.Contains(x * 10 + y))
+                    foreach (var r in new[] { 0, 90, 180, 270 })
+                        if (!foot.Contains((x + StepX(r)) * 10 + y + StepY(r)) && !here.Any(k => k.Key.Piece == "maindoor" && k.Key.Rot == r))
+                            o.Add(E(c + ".w" + r, c, Img("0.85 0.8 0.72 0.9") + "," + (r == 0 ? Rt(0, 0, w, 4) : r == 90 ? Rt(w - 4, 0, w, w) : r == 180 ? Rt(0, w - 4, w, w) : Rt(0, 0, 4, w))));   // the outer wall that will stand here
                 foreach (var kv in here.Where(k => IsEdge(k.Key.Piece)))
                 {
                     var b = kv.Key; string col = b.Piece == "maindoor" ? PmAcc : b.Piece == "window" ? "0.55 0.75 0.85 1" : TierColor(b.Tier); if (!kv.Value) col = col.Replace(" 1", " 0.75");
@@ -4526,6 +4693,7 @@ namespace Oxide.Plugins
         void OnCuiDraggableDrop(BasePlayer p, string draggedName, string draggedSlot, string swappedName, string swappedSlot)
         {
             if (p == null || draggedName == null || !draggedName.StartsWith("bcp.build_editor.dg.")) return;
+            Puts("[build drop] " + p.displayName + ": " + draggedName + " -> " + draggedSlot + " (swap " + swappedName + " / " + swappedSlot + ")");
             var s = BuildSessionOf(p.userID); if (s == null) return;
             var piece = draggedName.Split('.')[3];
             if (draggedSlot != null && draggedSlot.StartsWith(BeL + ".g") && Palette.Contains(piece))
@@ -5248,7 +5416,13 @@ namespace Oxide.Plugins
         }
         int FootlockerRank(ulong id) { return Mathf.Clamp(SkillRank(id, "cellblock.footlocker"), 0, 3); }
         int BudgetFor(int baseBudget, int rank) { return rank <= 0 ? baseBudget : baseBudget + Mathf.RoundToInt(baseBudget * limitData.Perk[rank - 1] / 100f); }
-        int StorageBudget(ulong id) { return BudgetFor(limitData.Base, FootlockerRank(id)); }
+        // the renter's door can set its own base (rule "storage"); Footlocker works as before, Stash / Hoarder (storage.extra) add on top
+        int StorageBudget(ulong id)
+        {
+            var apt = AptOf(id); var d = apt != null ? DoorOf(apt) : null; int b = d != null && RI(d, "storage") > 0 ? RI(d, "storage") : limitData.Base;
+            double more = Math.Max(0, Effect(id, "storage.extra") - FootlockerRank(id) * 10.0);
+            return BudgetFor(b, FootlockerRank(id)) + (int)Math.Round(b * more / 100.0);
+        }
         void LimitsRecount() { limitsOver = placedBy.Keys.Count(id => StorageUsed(id) > StorageBudget(id)); }
 
         // ---------- hooks: block over-limit placing, count what gets placed and destroyed
@@ -5256,7 +5430,7 @@ namespace Oxide.Plugins
         {
             var p = planner?.GetOwnerPlayer(); if (p == null || !Real(p)) return null;
             var item = planner.GetItem(); if (item == null) return null;
-            if (!IsAdmin(p) && InAirlock(target.GetWorldPosition())) { Msg(p, "Nothing can be placed in the airlock: the entrance stays clear."); return false; }
+            if (!IsAdmin(p) && InEntranceZone(target.GetWorldPosition(), false)) { Msg(p, "Nothing can be placed in the airlock or the first squares behind it: the entrance stays clear."); return false; }
             var va = AptAt(target.GetWorldPosition()); if (!IsAdmin(p) && va != null && va.Venue) { Msg(p, "This room belongs to the city: nothing can be placed here."); return false; }
             var zoneBlock = ZoneBuildBlock(p, item.info.shortname, prefab); if (zoneBlock != null) { Msg(p, zoneBlock); return false; }
             if (permission.UserHasPermission(p.UserIDString, PermBypassLimits)) return null;
@@ -8114,6 +8288,7 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
                 case "ore.sense": return "Ore sense " + n + "m";
                 case "build.tier": return "LVL " + (int)(v + 1) + " " + (v >= 3 ? "HQM" : v >= 2 ? "metal" : v >= 1 ? "stone" : "wood");
                 case "build.pieces": return "+" + n + " building pieces";
+                case "apt.squares": return "+" + n + " room squares";
             }
             return "+" + n + " " + k.Replace('.', ' ');
         }
@@ -8667,11 +8842,11 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                     RP(b, "climber", "Climber", "loot.extra", "ladder.wooden.wall", "Loot, forever.", 3),
                     RP(b, "big_haul", "Big Haul", "rep.bonus", "box.wooden.large", "More REP, forever.", 2)),
 
-                RT(h, "Cell Block", "Homestead", "lock.code", "Apartment, rent, storage", "Home is a cell with a view.", 30, new[] {
+                RT(h, "APS", "Homestead", "lock.code", "Apartment size, storage, building", "Home is a cell with a view.", 30, new[] {
                     RS(h, "cheap_rent", "Cheap Rent", 1, 0, "", "rent.discount", "lock.code", "Pay a little less rent.", 3, 3, 30),
                     RS(h, "footlocker", "Footlocker", 1, 1, "", "storage.extra", "box.wooden", "More apartment storage.", 3, 10, 30),
                     RS(h, "bars", "Reinforced Bars", 1, 2, "", "damage.taken", "door.hinged.metal", "Safer at home.", 3, 2, 30),
-                    RS(h, "decorator", "Decorator", 1, 3, "", "rep.bonus", "table", "A nice cell earns respect.", 3, 2, 30),
+                    RS(h, "floor_plan", "Floor Plan", 1, 3, "", "apt.squares", "building.planner", "A bigger room: more floor squares to draw.", 3, 4, 5),
                     RS(h, "early_riser", "Early Riser", 1, 4, "", "bag.cooldown", "sleepingbag", "Back on your feet sooner.", 3, 10, 30),
                     RS(h, "alarm", "Alarm Wire", 1, 5, "", "raid.quiet", "tincan.alarm", "Raids on you are spotted sooner.", 3, 10, 30),
                     RS(h, "landlord_friend", "Landlord's Friend", 2, 1, "", "rent.discount", "paper", "Even less rent.", 3, 3, 0, "cheap_rent:3"),
