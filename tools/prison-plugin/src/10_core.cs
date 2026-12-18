@@ -246,7 +246,8 @@
             v.Text("y053tq", pf.P.Values.Count(x => x.Stars > 0));
             v.Text("gps4ri", questsToday);
             v.Text("c7obs1", (int)Performance.report.frameRate).Text("vbhwv3", "up " + Dur((long)Time.realtimeSinceStartup));
-            foreach (var s in N("hub_admin", "Status")) v.Text(s, "LIVE").TextColor(s, CGreen);
+            foreach (var s in N("hub_admin", "Status").Concat(new[] { "pm0006" })) v.Text(s, "LIVE").TextColor(s, "0.553 0.651 0.322 1");
+            v.Text("pm0011", cfg.PianoSongs.Count).Text("pm0014", zones.Count(z => ZoneReady(z) && RollRole(z) == "muster")).Text("pm0017", !cfg.PianoAtRollCall ? "OFF" : rollEnd > 0 ? "NOW" : Dur(rollNext - Now()));
             v.Command("x5jwf8", "bcp.c bcaset cat ADMINTOOLS").Command("o0v3kt", "bcp.c bcaset cat ADMINTOOLS");
             v.Button("vb3k4f", "SETTINGS", "bcp.c bcaset", COrange, CTextDark, 13, "720 -40", "890 -10");
             v.Text("299023", doors.Count).Text("bwlnu2", rented).Text("1nxcpr", overdue).TextColor("1nxcpr", overdue > 0 ? CRed : CWhite);
@@ -311,6 +312,7 @@
                 rollNext = now + Math.Max(1, cfg.RollCallHours) * 3600L;
                 if (!zones.Any(z => ZoneReady(z) && RollRole(z) == "muster")) return;
                 rollEnd = now + Math.Max(1, cfg.RollCallMinutes) * 60L; rollHere.Clear();
+                try { PianoRollCall(); } catch (Exception e) { PrintError("Piano Man: " + e.Message); }
                 foreach (var p in BasePlayer.activePlayerList) if (Real(p)) Msg(p, "ROLL CALL! Get to " + RollZoneNames("muster") + " within " + Math.Max(1, cfg.RollCallMinutes) + " min. Anyone still in " + RollZoneNames("checked") + " who isn't counted is breaking the rules.");
             }
             if (rollEnd == 0 || now < rollEnd) return;
