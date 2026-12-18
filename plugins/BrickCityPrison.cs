@@ -1388,6 +1388,7 @@ namespace Oxide.Plugins
             // 22_doors.cs: category, rule overrides, business renter
             public string Cat = "apartment", OwnerName = "", ShopName = ""; public Dictionary<string, string> R = new Dictionary<string, string>();
             public ulong Owner; public long PaidUntil, Overdue, Since; public List<ulong> Keys = new List<ulong>(); public bool ShopOpen; public List<string> Log = new List<string>();
+            public float LX, LY, LZ; public bool LSet, LFlip;   // code lock spot, local to the door's lock bone (MOVE LOCK)
             [JsonIgnore] public Vector3 Pos { get { return new Vector3(X, Y, Z); } }
             [JsonIgnore] public Vector3 Exit { get { return EX == 0 && EZ == 0 ? new Vector3(X, Y, Z) : new Vector3(EX, EY, EZ); } }
         }
@@ -2351,14 +2352,103 @@ namespace Oxide.Plugins
                     if (l == null) return;
                     l.gameObject.Identity();
                     l.SetParent(e, e.GetSlotAnchorName(BaseEntity.Slot.Lock));
+                    LockSpot(d, l);
                     l.Spawn(); e.SetSlot(BaseEntity.Slot.Lock, l);
                     l.code = UnityEngine.Random.Range(1000, 10000).ToString();   // nobody knows it: the rules open the door
                 }
+                if (!doorPlaces.Values.Any(x => x.Id == d.Id && x.Lock)) LockSpot(d, l);
                 l.whitelistPlayers.Clear(); l.guestPlayers.Clear(); l.SetFlag(BaseEntity.Flags.Locked, true); l.SendNetworkUpdate();
                 cityLocks.Add(l.net.ID.Value); if (RB(d, "unbreakable")) protectedNet.Add(l.net.ID.Value);
             }
             else if (have != null && have.net != null && cityLocks.Remove(have.net.ID.Value)) { protectedNet.Remove(have.net.ID.Value); have.Kill(); e.SetSlot(BaseEntity.Slot.Lock, null); }
         }
+        // shortcut: flip turns the lock 180 around the bone's Y; the lock model's facing axis is a guess, check in game
+        static void LockSpot(AptDoor d, BaseEntity l)
+        {
+            l.transform.localPosition = d.LSet ? new Vector3(d.LX, d.LY, d.LZ) : Vector3.zero;
+            l.transform.localRotation = d.LSet && d.LFlip ? Quaternion.Euler(0, 180, 0) : Quaternion.identity;
+        }
+
+        // ---------- MOVE EXIT / MOVE LOCK: the admin is taken to the door's exit, aims, presses E to save
+        class DoorPlace { public int Id; public bool Lock; public Timer T; public Vector3 Hit, Normal; public bool Has; }
+        readonly Dictionary<ulong, DoorPlace> doorPlaces = new Dictionary<ulong, DoorPlace>();
+        void PlaceStart(BasePlayer p, AptDoor d, bool lockMode)
+        {
+            PlaceStop(p, false);
+            global::Door e; doorEnt.TryGetValue(d.Id, out e);
+            if (lockMode && (e == null || e.IsDestroyed || !(e.GetSlot(BaseEntity.Slot.Lock) is CodeLock))) { Msg(p, "That door has no city lock (rule \"Code lock on the door\" is off)."); return; }
+            var k = new DoorPlace { Id = d.Id, Lock = lockMode };
+            doorPlaces[p.userID] = k;
+            CuiHelper.DestroyUi(p, "bcp.doors"); CloseTop(p);
+            Teleport(p, d.Exit);
+            Msg(p, lockMode ? "MOVE LOCK for " + d.Label + ": aim at the door, the lock follows. E = save, /doors = cancel." : "MOVE EXIT for " + d.Label + ": aim where players should come out (green ball). E = save, /doors = cancel.");
+            k.T = timer.Every(0.1f, () => PlaceTick(p, k));
+            timer.Once(180f, () => { DoorPlace cur; if (doorPlaces.TryGetValue(p.userID, out cur) && cur == k) { PlaceStop(p, true); Msg(p, "Placing timed out, nothing saved."); } });
+        }
+        void PlaceTick(BasePlayer p, DoorPlace k)
+        {
+            AptDoor d; global::Door e;
+            if (p == null || !p.IsConnected || !apsData.Doors.TryGetValue(k.Id, out d)) { PlaceStop(p, true); return; }
+            doorEnt.TryGetValue(k.Id, out e);
+            var l = e != null ? e.GetSlot(BaseEntity.Slot.Lock) : null;
+            k.Has = false;
+            foreach (var h in Physics.RaycastAll(p.eyes.HeadRay(), 15f, LookMask, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            {
+                var he = h.GetEntity();
+                if (he == p || (l != null && he == l)) continue;
+                if (k.Lock && he != e) break;   // the lock only sits on its own door
+                k.Hit = h.point; k.Normal = h.normal; k.Has = true; break;
+            }
+            if (!k.Lock) { if (k.Has && p.IsAdmin) p.SendConsoleCommand("ddraw.sphere", 0.15f, Color.green, k.Hit, 0.25f); return; }
+            if (!k.Has || l == null) return;
+            var bone = l.transform.parent; if (bone == null) return;
+            l.transform.localPosition = bone.InverseTransformPoint(k.Hit + k.Normal * 0.03f);
+            l.transform.localRotation = Vector3.Dot(k.Normal, bone.forward) < 0 ? Quaternion.Euler(0, 180, 0) : Quaternion.identity;
+            l.SendNetworkUpdate_Position();
+        }
+        bool PlaceUse(BasePlayer p)
+        {
+            DoorPlace k; AptDoor d; if (!doorPlaces.TryGetValue(p.userID, out k)) return false;
+            if (!apsData.Doors.TryGetValue(k.Id, out d)) { PlaceStop(p, true); return true; }
+            if (!k.Has) { Msg(p, k.Lock ? "Aim at the door itself." : "Aim at the ground."); return true; }
+            if (k.Lock)
+            {
+                global::Door e; doorEnt.TryGetValue(k.Id, out e); var l = e != null ? e.GetSlot(BaseEntity.Slot.Lock) : null;
+                if (l == null || l.transform.parent == null) { PlaceStop(p, true); return true; }
+                var lp = l.transform.localPosition; d.LX = lp.x; d.LY = lp.y; d.LZ = lp.z; d.LSet = true; d.LFlip = l.transform.localRotation != Quaternion.identity;
+                Msg(p, "Lock spot saved for " + d.Label + ". COPY LOCK puts it in the same spot on the ticked doors.");
+            }
+            else { var x = k.Hit + Vector3.up * 0.1f; d.EX = x.x; d.EY = x.y; d.EZ = x.z; Msg(p, "Exit spot saved for " + d.Label + ". COPY EXIT gives the ticked doors the same spot."); }
+            DoorLog(d, (k.Lock ? "Lock" : "Exit") + " moved by " + p.displayName);
+            PlaceStop(p, false); ApsSave();
+            DU(p).Focus = d.Id; DoorsDraw(p);
+            return true;
+        }
+        void PlaceStop(BasePlayer p, bool revert)
+        {
+            DoorPlace k; if (p == null || !doorPlaces.TryGetValue(p.userID, out k)) return;
+            doorPlaces.Remove(p.userID); if (k.T != null) k.T.Destroy();
+            AptDoor d; if (revert && apsData.Doors.TryGetValue(k.Id, out d)) DoorApply(d);
+        }
+        // copy the focused door's exit / lock spot to the other ticked doors, each measured from its own door
+        void CopySpot(BasePlayer p, DoorUi u, bool lockSpot)
+        {
+            AptDoor src; global::Door se;
+            if (!apsData.Doors.TryGetValue(u.Focus, out src)) { Msg(p, "Click the door to copy from first."); return; }
+            var to = Targets(u).Where(d => d.Id != src.Id).ToList();
+            if (to.Count == 0) { Msg(p, "Tick the doors to copy to (the door you're looking at is the source)."); return; }
+            if (!lockSpot && (!doorEnt.TryGetValue(src.Id, out se) || se == null || se.IsDestroyed)) { Msg(p, src.Label + " has no door on the map right now."); return; }
+            doorEnt.TryGetValue(src.Id, out se);
+            int n = 0;
+            foreach (var d in to)
+            {
+                if (lockSpot) { d.LX = src.LX; d.LY = src.LY; d.LZ = src.LZ; d.LSet = src.LSet; d.LFlip = src.LFlip; DoorApply(d); n++; continue; }
+                global::Door te; if (!doorEnt.TryGetValue(d.Id, out te) || te == null || te.IsDestroyed) continue;
+                var w = te.transform.TransformPoint(se.transform.InverseTransformPoint(src.Exit)); d.EX = w.x; d.EY = w.y; d.EZ = w.z; n++;
+            }
+            Msg(p, (lockSpot ? "Lock spot" : "Exit spot") + " of " + src.Label + " copied to " + n + " door(s).");
+        }
+
         AptDoor DoorOfLock(BaseLock l)
         {
             var e = l != null ? l.GetParentEntity() as global::Door : null; int id; AptDoor d;
@@ -2532,6 +2622,7 @@ namespace Oxide.Plugins
         readonly Dictionary<ulong, DoorPick> doorPicks = new Dictionary<ulong, DoorPick>();
         bool DoorPickUse(BasePlayer p)
         {
+            if (PlaceUse(p)) return true;
             DoorPick k; if (!doorPicks.TryGetValue(p.userID, out k)) return false;
             var e = LookAt(p, 8f) as global::Door; if (e == null || e.net == null) return false;
             if (gateByNet.ContainsKey(e.net.ID.Value)) { Msg(p, "That's an apartment's own gate."); return true; }
@@ -2622,6 +2713,7 @@ namespace Oxide.Plugins
         void CmdDoors(BasePlayer p, string[] a)
         {
             var u = DU(p); var sure = u.Sure; u.Sure = "";
+            PlaceStop(p, true);
             var ts = Targets(u);
             switch (Arg(a, 0))
             {
@@ -2659,6 +2751,10 @@ namespace Oxide.Plugins
                 case "reset": foreach (var d in ts) { d.R.Clear(); DoorApply(d); } Msg(p, "Rules back to default on " + ts.Count + " door(s)."); break;
                 case "mark": if (ts.Count > 0) { MarkerShow(p, ts[0].Pos, "goal", 300f); Msg(p, ts[0].Label + " is marked (" + (int)Dist(p.transform.position, ts[0].Pos) + " m)."); } break;
                 case "go": if (ts.Count > 0) { CuiHelper.DestroyUi(p, "bcp.doors"); Teleport(p, ts[0].Exit); return; } break;
+                case "moveexit": case "movelock": { AptDoor f; if (apsData.Doors.TryGetValue(u.Focus, out f) || (f = ts.FirstOrDefault()) != null) PlaceStart(p, f, Arg(a, 0) == "movelock"); else Msg(p, "Click a door first."); return; }
+                case "copyexit": CopySpot(p, u, false); break;
+                case "copylock": CopySpot(p, u, true); break;
+                case "lockdefault": foreach (var d in ts) { d.LSet = false; d.LFlip = false; DoorApply(d); } Msg(p, "Lock back on its normal spot on " + ts.Count + " door(s)."); break;
                 case "exit": if (ts.Count == 1) { var pos = p.transform.position; ts[0].EX = pos.x; ts[0].EY = pos.y; ts[0].EZ = pos.z; Msg(p, "Exit spot of " + ts[0].Label + " = where you stand."); } else Msg(p, "Pick one door for the exit spot."); break;
                 case "evict":
                     if (sure != "evict") { u.Sure = "evict"; break; }
@@ -2739,6 +2835,12 @@ namespace Oxide.Plugins
                     var on = ts.All(d => d.Cat == cs[i]);
                     Button(o, "bcp.doors.r.c" + i, "bcp.doors.r", 14 + i * 112, 68, 122 + i * 112, 94, "bcp.c doors setcat " + cs[i], on ? PmAcc : PmBtn, Up(CatName(cs[i])), 10, on ? "0.08 0.05 0.03 1" : PmText);
                 }
+                var acts2 = new[] { "moveexit|MOVE EXIT", "movelock|MOVE LOCK", "copyexit|COPY EXIT TO TICKED", "copylock|COPY LOCK TO TICKED", "lockdefault|LOCK NORMAL SPOT" };
+                for (int i = 0; i < acts2.Length; i++)
+                {
+                    var x = acts2[i].Split('|'); float x0 = 14 + i * 150;
+                    Button(o, "bcp.doors.r.b" + i, "bcp.doors.r", x0, 100, x0 + 146, 124, "bcp.c doors " + x[0], i < 2 ? PmAcc : PmBtn, x[1], 9, i < 2 ? "0.08 0.05 0.03 1" : PmText);
+                }
                 var acts = new[] { "mark|MARK", "go|GO THERE", "exit|EXIT HERE", "reset|RULES DEFAULT", "evict|" + (u.Sure == "evict" ? "SURE?" : "EVICT"), "remove|" + (u.Sure == "remove" ? "SURE?" : "REMOVE") };
                 for (int i = 0; i < acts.Length; i++)
                 {
@@ -2749,7 +2851,7 @@ namespace Oxide.Plugins
                 var rules = DoorRules.Where(r => RuleFits(r, f)).ToList(); var rows = new List<string>(); string grp = "";
                 foreach (var r in rules) { if (r.Group != grp) { grp = r.Group; rows.Add("#" + grp); } rows.Add(r.Key); }
                 float rowH = 44, cH = Math.Max(420, rows.Count * rowH + 4);
-                o.Add(E("bcp.doors.rs", "bcp.doors.r", Img("0 0 0 0.25") + "," + PmScroll(cH) + "," + Rt(14, 102, 762, 526)));
+                o.Add(E("bcp.doors.rs", "bcp.doors.r", Img("0 0 0 0.25") + "," + PmScroll(cH) + "," + Rt(14, 130, 762, 526)));
                 for (int i = 0; i < rows.Count; i++)
                 {
                     var n = "bcp.doors.rs.r" + i; float y = 2 + i * rowH;
