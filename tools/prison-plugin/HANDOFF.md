@@ -116,6 +116,13 @@ what was NOT tested in game.
    Venue=true, Owner 0, PaidUntil far ahead, linked by R["venue"]. Interior missing -> DESIGN NOW builds a Staging Apt,
    the admin goes in, /aps design done saves ThingsIn (no building blocks/drops/children) and builds the waiting doors.
    Staging rooms are removed on load. Non-admins can't place things in venue rooms (CanBuild).
+   Round 3 (in-game test): CUI text/icons drawn over a button as siblings eat the click: make them children. A Text whose
+   rect is shorter than the font needs is hidden. patches.py bca_round() gives the APS/build windows the BCA look: rounded
+   buttons = caps named <menu>.rcapX_<id> (same id as the button, so View.Color/Hidden/Move reach them; engine keeps
+   ById[id][0] = the button and never recolours a see-through button). aps_rent body is code-drawn (FillApsRent): a
+   crooked taped note (CUI RectTransform "rotation"), day picker, design line. Rent flow: DESIGN & RENT opens the editor
+   on a virtual Apt (BuildSession.Virtual; base layout free, added pieces paid at rent, limit = door rule "pieces" or
+   PieceLimit + skill effect build.pieces), SAVE DESIGN goes back, RENT pays, builds, then teleports in (RentBuildThenEnter).
    Rent logic: overdue days must be paid (no longer forgiven), refund is capped at TotalPaid, a bigger layout charges
    the rent difference for the paid days, /aps home refuses jailed players.
 6. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default

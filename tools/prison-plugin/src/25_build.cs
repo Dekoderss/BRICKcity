@@ -1,8 +1,16 @@
         // Build editor: plan pieces on a 10 x 8 grid per floor of the player's room, pay once, then they are built in the sky.
         // A cell holds one floor piece (floor / foundation / triangle / stairs) and up to 4 edge pieces (wall, doorway, window, main door).
-        class BuildSession { public string Piece = "wall", Tier = "stone", Tool = "place", Hint = ""; public int Rot, Floor = 1, LastX = -1, LastY = -1; public List<BPiece> Plan = new List<BPiece>(); public List<BPiece> Remove = new List<BPiece>(); public bool Preview; public long ClearArm; public BPiece Upgrade; }
+        class BuildSession { public string Piece = "wall", Tier = "stone", Tool = "place", Hint = ""; public int Rot, Floor = 1, LastX = -1, LastY = -1; public List<BPiece> Plan = new List<BPiece>(); public List<BPiece> Remove = new List<BPiece>(); public bool Preview; public long ClearArm; public BPiece Upgrade; public Apt Virtual; public bool Saved; }   // Virtual = the room being planned before renting (aps_rent)
         readonly Dictionary<ulong, BuildSession> builds = new Dictionary<ulong, BuildSession>();
         BuildSession BuildSessionOf(ulong id) { BuildSession s; return builds.TryGetValue(id, out s) ? s : null; }
+        // the room the editor works on: the rented one, or the one being planned before renting
+        Apt BuildApt(BasePlayer p, BuildSession s) { return AptOf(p.userID) ?? (s != null ? s.Virtual : null); }
+        // piece limit: the door's "pieces" rule (0 = server default) plus the build.pieces skill effect
+        int PieceMax(ulong who, Apt apt)
+        {
+            AptDoor d = apt != null ? DoorOf(apt) : null; int baseMax = d != null && d.Id != 0 && RI(d, "pieces") > 0 ? RI(d, "pieces") : cfg.PieceLimit;
+            return baseMax + (int)Effect(who, "build.pieces");
+        }
         static readonly string[] Pieces = { "foundation", "triangle", "wall", "doorway", "maindoor", "window", "stairs", "floor" };
         static readonly string[] Tiers = { "wood", "stone", "metal", "hqm" };
         static bool IsEdge(string piece) { return piece == "wall" || piece == "doorway" || piece == "window" || piece == "maindoor"; }
@@ -42,7 +50,7 @@
         {
             var w = Arg(a, 0);
             if (w == "admin") { BuildAdmin(p, a.Skip(1).ToArray()); return; }
-            var apt = AptOf(p.userID); var s = BuildSessionOf(p.userID);
+            var s = BuildSessionOf(p.userID); var apt = BuildApt(p, s);
             if (w == "upgrade" && a.Length > 1) { BuildUpgrade(p, Arg(a, 1)); return; }
             if (apt == null && !(s != null && s.Preview)) { Msg(p, "Rent a place first: the build editor works inside your own apartment."); Open(p, "aps_browse"); return; }
             if (s == null) s = StartSession(p);
@@ -64,10 +72,12 @@
                 case "clear":
                     if (Now() - s.ClearArm > 5) { s.ClearArm = Now(); s.Hint = "Click CLEAR again to drop all " + s.Plan.Count + " planned pieces."; break; }
                     s.Plan.Clear(); s.Remove.Clear(); s.Hint = "Plan cleared."; break;
-                case "review": Open(p, "build_confirm"); return;
+                case "review":
+                    if (s.Virtual != null) { s.Saved = true; s.Hint = ""; Close(p, "build_hud"); CloseTop(p); AV(p).Door = s.Virtual.Door; Open(p, "aps_rent"); Msg(p, "Design saved. Check the price and press RENT."); return; }
+                    Open(p, "build_confirm"); return;
                 case "confirm": BuildConfirm(p, s, apt); return;
                 case "done": Open(p, "build_done"); return;
-                case "stop": builds.Remove(p.userID); Close(p, "build_hud"); CloseTop(p); Msg(p, "Left build mode. Nothing planned was paid."); return;
+                case "stop": if (s.Virtual != null) { builds.Remove(p.userID); Close(p, "build_hud"); CloseTop(p); Open(p, "aps_rent"); return; } builds.Remove(p.userID); Close(p, "build_hud"); CloseTop(p); Msg(p, "Left build mode. Nothing planned was paid."); return;
                 case "upgrade": Open(p, "build_upgrade"); return;
                 case "upgradepick": s.Tool = "upgrade"; s.Hint = "Click a built piece to upgrade it."; break;
             }
@@ -102,7 +112,9 @@
                 s.Hint = "Nothing to remove here."; return;
             }
             int planCount = s.Plan.Count + BuiltCount(apt) - s.Remove.Count;
-            if (planCount >= cfg.PieceLimit) { s.Hint = "Piece limit reached (" + cfg.PieceLimit + ")."; return; }
+            int pmax = PieceMax(p.userID, apt);
+            if (planCount >= pmax) { s.Hint = "Piece limit reached (" + pmax + "). Skills or VIP doors allow more."; return; }
+            if (s.Virtual != null && PlanCost(s) + PieceCost(s.Piece, s.Tier) + DownPayment(p, s.Virtual) > D(p).Cash) { s.Hint = "You can't afford that with the first rent: " + Money(D(p).Cash) + " cash."; return; }
             if ((s.Piece == "foundation" || s.Piece == "triangle" || s.Piece == "floor") && s.Floor == 1) { s.Hint = "Floor 1 already has a floor. Use floor pieces on floor 2 or the roof."; return; }
             if (edge)
             {
@@ -123,7 +135,7 @@
         }
 
         long PlanCost(BuildSession s) { return s.Plan.Sum(b => (long)PieceCost(b.Piece, b.Tier)); }
-        long RemoveRefund(BuildSession s) { return s.Remove.Sum(b => (long)PieceCost(b.Piece, b.Tier)) * cfg.RefundPct / 100; }
+        long RemoveRefund(BuildSession s) { if (s.Virtual != null) return 0; return s.Remove.Sum(b => (long)PieceCost(b.Piece, b.Tier)) * cfg.RefundPct / 100; }
 
         void BuildConfirm(BasePlayer p, BuildSession s, Apt apt)
         {
@@ -210,10 +222,10 @@
         static string TierColor(string t) { return t == "wood" ? "0.55 0.38 0.2 1" : t == "metal" ? "0.55 0.6 0.66 1" : t == "hqm" ? "0.35 0.45 0.62 1" : "0.62 0.6 0.56 1"; }
         void FillBuildEditor(BasePlayer p, View v)
         {
-            var s = BuildSessionOf(p.userID) ?? new BuildSession(); var apt = AptOf(p.userID); int n = apt != null ? SizeW(apt.Size) : 8;
+            var s = BuildSessionOf(p.userID) ?? new BuildSession(); var apt = BuildApt(p, s); int n = apt != null ? SizeW(apt.Size) : 8;
             var d = apt != null ? DoorOf(apt) : null;
             v.Text("e6kzq0", d != null ? d.Label + "  -  " + d.Block + "  -  " + SizeName(apt.Size) + ", " + n + "x" + n + " squares of 3 m" : "Design preview");
-            v.Text("5gaue8", s.Preview ? "PREVIEW" : "FREE BUILD");
+            v.Text("5gaue8", s.Preview ? "PREVIEW" : s.Virtual != null ? "BEFORE RENT" : "FREE BUILD");
             v.Text("oiuszb", s.Tier);
             var pieceBtns = new Dictionary<string, string> { { "j1e55d", "foundation" }, { "ogknol", "triangle" }, { "c27hz5", "wall" }, { "iggl3q", "maindoor" }, { "raddfw", "stairs" }, { "gvhzlb", "floor" } };
             var costIds = new Dictionary<string, string> { { "j1e55d", "wpzelc" }, { "ogknol", "hbym53" }, { "c27hz5", "xm9zop" }, { "iggl3q", "e645hh" }, { "raddfw", "187mt7" }, { "gvhzlb", "tz3288" } };
@@ -222,7 +234,8 @@
             v.Color("1i5jo5", Tab(s.Tool == "place")).Color("1ujw7b", Tab(s.Tool == "remove"));
             v.Command("lyfmr6", "bcp.c build upgradepick");
             int count = BuiltCount(apt) + s.Plan.Count - s.Remove.Count;
-            v.Text("5b1tlg", count + " / " + cfg.PieceLimit).Bar(N1("build_editor", "Limit fill"), (double)count / Math.Max(1, cfg.PieceLimit));
+            int pmax = PieceMax(p.userID, apt);
+            v.Text("5b1tlg", count + " / " + pmax).Bar(N1("build_editor", "Limit fill"), (double)count / Math.Max(1, pmax));
             v.Color("0jd24z", Tab(s.Floor == 1)).Color("mrk9xk", Tab(s.Floor == 2)).Color("0b6290", Tab(s.Floor == 3));
             int floors = apt != null ? SizeFloors(apt.Size) : 3;
             if (floors < 2) v.Text("mrk9xk", "LOCKED"); else v.Text("mrk9xk", "FLOOR 2");
@@ -263,6 +276,12 @@
             v.Text("kwrxsq", Money(D(p).Cash)).TextColor("kwrxsq", D(p).Cash >= total - refund ? CWhite : CRed);
             if (s.ClearArm > 0 && Now() - s.ClearArm <= 5) v.Text("1pxipm", "SURE?");
             v.Command("c5qne4", "bcp.c build review");
+            if (s.Virtual != null)
+            {
+                long down = DownPayment(p, s.Virtual);
+                v.Text("c5qne4", "          SAVE DESIGN  (" + Money(down + total) + " at rent)");
+                v.Text("kwrxsq", Money(D(p).Cash - down)).TextColor("kwrxsq", D(p).Cash - down >= total ? CWhite : CRed);   // what is left after the first rent
+            }
         }
 
         void FillBuildConfirm(BasePlayer p, View v)

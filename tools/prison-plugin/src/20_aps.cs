@@ -444,6 +444,7 @@
                 case "open": if (apsData.Doors.ContainsKey(ArgInt(a, 1))) { v.Door = ArgInt(a, 1); v.Days = 1; Open(p, "aps_rent"); } return;
                 case "rentdays": v.Door = ArgInt(a, 1, v.Door); v.Days = Mathf.Clamp(ArgInt(a, 2, 1), 1, cfg.MaxDaysAhead); Refresh(p, "aps_rent"); return;
                 case "rent": Rent(p, ArgInt(a, 1, v.Door)); return;
+                case "plan": RentPlan(p, ArgInt(a, 1, v.Door)); return;
                 case "waitlist":
                     if (!apsData.Doors.TryGetValue(ArgInt(a, 1), out d)) return;
                     if (!RB(d, "waitlist") && !d.Wait.Contains(p.userID)) { Msg(p, d.Label + " has no waitlist."); return; }
@@ -590,20 +591,56 @@
             if ((d.Type == "vip" || RB(d, "vip")) && !IsVip(p)) { Msg(p, "VIP doors need VIP."); return; }
             if (IsJailed(p.userID)) { Msg(p, "Not from a jail cell."); return; }
             var a = new Apt { Id = apsData.NextApt, Door = d.Id, Owner = p.userID, OwnerName = p.displayName, Size = DefaultSize(d.Type), Since = Now(), Slot = FreeSlot() };
-            int rent = RentFor(a, p); long total = (long)rent * v.Days + rent;
+            var plan = RentSession(p, d); long design = plan != null ? PlanCost(plan) : 0;
+            int rent = RentFor(a, p); long total = (long)rent * v.Days + rent + design;
             if (!TakeCash(p, total, "rent " + d.Label)) { Msg(p, "Not enough cash: you need " + Money(total) + ", you have " + Money(D(p).Cash) + "."); Refresh(p, "aps_rent"); return; }
             apsData.NextApt++;
             a.PaidUntil = Now() + v.Days * 86400L; a.Deposit = rent; a.TotalPaid = total; RentPaid(p.userID, p.displayName, total);
             apsData.Apts[a.Id] = a; d.Apt = a.Id; d.Renters++; d.ReservedFor = 0; d.Wait.Remove(p.userID);
-            foreach (var bp in (designs.FirstOrDefault(x => x.Size == a.Size && x.Shown) ?? new Design()).Plan) a.Pieces.Add(new BPiece { X = bp.X, Y = bp.Y, F = bp.F, Rot = bp.Rot, Piece = bp.Piece, Tier = bp.Tier });
-            AptLog(a, "Rented, deposit held|-" + Money(total));
-            BuildShell(a, Dist(p.transform.position, d.Pos) < 12f ? p : null);
-            if (a.Pieces.Count > 0) timer.Once(3f, () => SpawnPieces(a, a.Pieces.Where(x => x.Net == 0).ToList()));
-            Msg(p, "Your " + TypeName(d.Type).ToLower() + " " + d.Label + " is ready. Paid " + v.Days + " day(s) + deposit (" + Money(total) + "). Open the door to go in.");
+            // the planned design (base layout minus what they took out, plus what they added), else the default layout
+            if (plan != null) { a.Pieces.AddRange(plan.Virtual.Pieces.Where(x => !plan.Remove.Contains(x)).Select(x => new BPiece { X = x.X, Y = x.Y, F = x.F, Rot = x.Rot, Piece = x.Piece, Tier = x.Tier })); a.Pieces.AddRange(plan.Plan); builds.Remove(p.userID); }
+            else foreach (var bp in (designs.FirstOrDefault(x => x.Size == a.Size && x.Shown) ?? new Design()).Plan) a.Pieces.Add(new BPiece { X = bp.X, Y = bp.Y, F = bp.F, Rot = bp.Rot, Piece = bp.Piece, Tier = bp.Tier });
+            AptLog(a, "Rented, deposit held" + (design > 0 ? " + design" : "") + "|-" + Money(total));
+            CloseTop(p);
+            Msg(p, "Paid " + v.Days + " day(s) + deposit" + (design > 0 ? " + your design" : "") + " (" + Money(total) + "). Building " + d.Label + " now: you'll be taken in when it's ready.");
+            RentBuildThenEnter(p, a);
             Log("aps", p.displayName + " rented " + d.Label);
             Interface.CallHook("OnBcAptRented", p, d.Id.ToString());
             QuestEvent(p, "RENT", "", 1);
-            CloseTop(p); Open(p, "aps_mine");
+        }
+        long DownPayment(BasePlayer p, Apt a) { int r = RentFor(a, p); return (long)r * AV(p).Days + r; }
+        // the editor session planning this door before renting (null = none, or saved for another door)
+        BuildSession RentSession(BasePlayer p, AptDoor d) { var s = BuildSessionOf(p.userID); return s != null && s.Virtual != null && s.Virtual.Door == d.Id && s.Saved ? s : null; }
+        // RENT in the rent window: first design the room in the editor (base layout free, extras paid at rent), then SAVE DESIGN brings them back
+        void RentPlan(BasePlayer p, int doorId)
+        {
+            AptDoor d; if (!apsData.Doors.TryGetValue(doorId, out d) || d.Apt != 0 || d.Cat != "apartment") { Msg(p, "That door can't be rented now."); return; }
+            if (AptOf(p.userID) != null) { Msg(p, "You already rent a place."); Open(p, "aps_mine"); return; }
+            var s = BuildSessionOf(p.userID);
+            if (s == null || s.Virtual == null || s.Virtual.Door != d.Id)
+            {
+                var size = DefaultSize(d.Type); var va = new Apt { Door = d.Id, Size = size, Owner = p.userID, OwnerName = p.displayName };
+                foreach (var bp in (designs.FirstOrDefault(x => x.Size == size && x.Shown) ?? new Design()).Plan) va.Pieces.Add(new BPiece { X = bp.X, Y = bp.Y, F = bp.F, Rot = bp.Rot, Piece = bp.Piece, Tier = bp.Tier });
+                builds[p.userID] = s = new BuildSession { Virtual = va, Hint = "Plan your room. The base layout is free; added pieces are paid when you rent." };
+            }
+            AV(p).Door = d.Id; Close(p, "aps_rent"); Open(p, "build_editor");
+        }
+        // wait for the shell and the pieces, then take the renter in (wherever they are, if online)
+        void RentBuildThenEnter(BasePlayer p, Apt a)
+        {
+            BuildShell(a, null); int tries = 0; Timer t = null;
+            t = timer.Every(1f, () =>
+            {
+                if (!apsData.Apts.ContainsKey(a.Id) || ++tries > 120) { t.Destroy(); return; }
+                if (buildRoutines.ContainsKey(a.Id)) return;
+                t.Destroy();
+                var todo = a.Pieces.Where(x => x.Net == 0).ToList(); if (todo.Count > 0) SpawnPieces(a, todo);
+                timer.Once(1f + todo.Count * 0.01f, () =>
+                {
+                    if (p == null || !p.IsConnected || p.IsDead() || !apsData.Apts.ContainsKey(a.Id)) return;
+                    Teleport(p, InsideSpot(a)); Msg(p, "Welcome home: " + DoorOf(a).Label + ". The gate takes you back to the street."); Open(p, "aps_mine");
+                });
+            });
         }
 
         // ---------- fillers
@@ -619,21 +656,59 @@
 
         void FillApsRent(BasePlayer p, View v)
         {
-            var d = SelDoor(p); var s = AV(p);
-            if (d == null) { v.Text("m0wmba", "NO APARTMENTS YET").Text("smd2rn", "An admin has to mark doors first").Hidden("7m88fg"); return; }
+            var d = SelDoor(p); var s = AV(p); var o = v.Raw; const string F0 = "bcp.aps_rent.frame";
+            AaBtn(o, "bcp.aps_rent.L.x", F0, 462, 11, 492, 41, "bcp.ui close", AaBg, "X", 12, PmText);
+            if (d == null) { v.Text("m0wmba", "NO APARTMENTS YET").Hidden("alt6e0"); o.Add(E("bcp.aps_rent.L.no", F0, Tx("An admin has to mark doors first.", 12, PmDim, "MiddleCenter") + "," + Rt(16, 60, 490, 340))); return; }
             var size = DefaultSize(d.Type); var tmp = new Apt { Door = d.Id, Size = size, Owner = p.userID }; int rent = RentFor(tmp, p);
-            long total = (long)rent * s.Days + rent; bool can = D(p).Cash >= total && d.Apt == 0;
-            v.Text("m0wmba", "RENT " + Up(d.Label)).Hidden("smd2rn").Hidden("rekblu").Hidden("n4m2d3").Hidden("l9bv74");
+            var opts = new[] { 1, 3, 7, cfg.MaxDaysAhead }.Where(x => x >= 1 && x <= Math.Max(1, cfg.MaxDaysAhead)).Distinct().OrderBy(x => x).Take(4).ToArray();
+            if (!opts.Contains(s.Days)) s.Days = opts[0];
+            var plan = RentSession(p, d); long design = plan != null ? PlanCost(plan) : 0;
+            long total = (long)rent * s.Days + rent + design; bool can = D(p).Cash >= total && d.Apt == 0;
+            v.Text("m0wmba", "RENT " + Up(d.Label));
             foreach (var id in new[] { "xshnqb", "geauoc", "ltkxqc", "aykbh0" }) v.Move(id, -58);   // no picture: text moves left
-            v.Text("xshnqb", TypeName(d.Type) + ", " + SizeFloors(size) + " floor" + (SizeFloors(size) > 1 ? "s" : "")).Text("geauoc", SizeW(size) + "x" + SizeW(size) + " squares");
+            v.Hidden("n4m2d3").Hidden("l9bv74");
+            v.Text("xshnqb", TypeName(d.Type) + ", " + SizeFloors(size) + " floor" + (SizeFloors(size) > 1 ? "s" : "")).Text("geauoc", SizeW(size) + "x" + SizeW(size) + " squares" + (Happy() ? "   <color=#d9b461>HAPPY HOUR -" + cfg.HappyPct + "%</color>" : ""));
             v.Text("ltkxqc", Money(rent));
-            var tabs = new[] { "4ymosy", "ph0g4i", "3sls6t" }; var days = new[] { 1, 3, 7 };
-            for (int i = 0; i < 3; i++) v.Command(tabs[i], "bcp.c aps rentdays " + d.Id + " " + days[i]).Color(tabs[i], Tab(s.Days == days[i])).TextColor(tabs[i], s.Days == days[i] ? CTextDark : "0.627 0.62 0.588 1");
-            v.Text("ypoy6j", "RENT  " + s.Days + " X " + Money(rent)).Text("2r65yl", Money((long)rent * s.Days)).Text("7kt3tu", Money(rent)).Text("3y6gum", Money(total));
-            v.Text("s1omvr", "1. Rent is paid per day, up to " + cfg.MaxDaysAhead + " days ahead.   2. Run out and you have " + cfg.GraceHours + " h to pay before eviction.   3. Evicted? Your things wait in a locker for " + cfg.LockerDays + " days.   4. The deposit comes back when you give the keys back on time.");
-            v.Command("7m88fg", "bcp.c aps rent " + d.Id);
-            if (!can) v.Text("7m88fg", d.Apt != 0 ? "            TAKEN" : "            NOT ENOUGH CASH").Color("7m88fg", "0.35 0.2 0.2 1");
-            v.Text("kswuab", "YOUR MONEY   <color=#d9b461>" + Money(D(p).Cash) + "</color>").TextColor("kswuab", can ? CWhite : CRed);
+            const string L = "bcp.aps_rent.L";
+            // pay ahead: solid buttons, the picked one in the accent colour
+            o.Add(E(L + ".pl", F0, Tx("PAY AHEAD", 10, PmDim) + "," + Rt(16, 150, 290, 164)));
+            float w = (274f - (opts.Length - 1) * 6f) / opts.Length;
+            for (int i = 0; i < opts.Length; i++)
+            {
+                bool on = s.Days == opts[i]; float x0 = 16 + i * (w + 6);
+                AaBtn(o, L + ".d" + i, F0, x0, 168, x0 + w, 196, "bcp.c aps rentdays " + d.Id + " " + opts[i], on ? PmAcc : "0.26 0.245 0.225 1", opts[i] + (opts[i] == 1 ? " DAY" : " DAYS"), 11, on ? AaOnText : PmText);
+            }
+            Action<string, string, string, string, int, float> line = (id, left, right, rc, size2, y) =>
+            {
+                o.Add(E(L + "." + id, F0, Tx(left, 10, PmDim) + "," + Rt(16, y, 190, y + 18)));
+                o.Add(E(L + "." + id + "v", F0, Tx(right, size2, rc, "MiddleRight") + "," + Rt(150, y - 2, 290, y + 20)));
+            };
+            line("lr", "RENT  " + s.Days + " x " + Money(rent), Money((long)rent * s.Days), PmText, 13, 202);
+            line("ld", "DEPOSIT  (back when you leave)", Money(rent), PmText, 13, 220);
+            line("lg", plan != null ? "YOUR DESIGN  (" + plan.Plan.Count + " added pieces)" : "YOUR DESIGN  (not made yet)", plan != null ? Money(design) : "-", plan != null ? PmText : PmDim, 13, 238);
+            o.Add(E(L + ".dv", F0, Img("1 1 1 0.08") + "," + Rt(16, 259, 290, 260)));
+            line("lt", "TOTAL TODAY", Money(total), AaGold, 17, 266);
+            // your money: dark rounded plate with an accent edge
+            AaBtn(o, L + ".m", F0, 16, 298, 290, 330, "", "0.06 0.058 0.054 1", "", 10, PmText);
+            o.Add(E(L + ".me", L + ".m", Img(can ? PmAcc : PmRed) + "," + Rt(6, 8, 9, 24)));
+            o.Add(E(L + ".mt", L + ".m", Tx("YOUR MONEY   <color=#d9b461>" + Money(D(p).Cash) + "</color>", 13, can ? PmText : PmRed) + "," + Rt(18, 0, 270, 32)));
+            // the house rules: a paper note taped to the wall, a little crooked (CUI rotation), with a soft shadow
+            const string N = L + ".n"; string rot = ",\"rotation\":-3.5,\"pivot\":\"0.5 0.5\"}";
+            o.Add(E(N + "s", F0, Img("0 0 0 0.45") + "," + Rt(305, 69, 497, 289).TrimEnd('}') + rot));
+            o.Add(E(N, F0, "{\"type\":\"UnityEngine.UI.RawImage\",\"color\":\"1 0.97 0.9 1\",\"png\":\"__PNG_textures-tex-paper.png__\"}," + Rt(300, 62, 492, 282).TrimEnd('}') + rot));
+            o.Add(E(N + ".h", N, Tx("HOUSE RULES", 14, "0.2 0.15 0.1 1", "MiddleCenter") + "," + Rt(10, 18, 182, 40)));
+            o.Add(E(N + ".u", N, Img("0.2 0.15 0.1 0.5") + "," + Rt(46, 41, 146, 42)));
+            o.Add(E(N + ".b", N, Tx("1.  Rent is paid per day, up to " + cfg.MaxDaysAhead + " days ahead.\n\n2.  Run out and you have " + cfg.GraceHours + " h to pay before eviction.\n\n3.  Evicted? Your things wait in a locker for " + cfg.LockerDays + " days.\n\n4.  The deposit comes back when you give the keys back on time.", 10, "0.22 0.17 0.12 1", "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 50, 180, 210)));
+            o.Add(E(N + ".sg", N, Tx("- the landlord", 10, "0.3 0.22 0.15 0.8", "MiddleRight", "robotocondensed-regular.ttf") + "," + Rt(14, 196, 178, 214)));
+            o.Add(E(L + ".tp", F0, "{\"type\":\"UnityEngine.UI.RawImage\",\"color\":\"0.86 0.84 0.78 0.92\",\"png\":\"__PNG_tape-tape-duct.png__\"}," + Rt(357, 52, 437, 70).TrimEnd('}') + ",\"rotation\":4,\"pivot\":\"0.5 0.5\"}"));
+            // cancel / rent
+            AaBtn(o, L + ".c", F0, plan != null ? 348 : 300, 298, 388, 330, "bcp.ui close", AaBg, plan != null ? "CLOSE" : "CANCEL", plan != null ? 10 : 12, PmText);
+            // RENT opens the editor first; after SAVE DESIGN it rents (and EDIT goes back to the editor)
+            string label = d.Apt != 0 ? "TAKEN" : plan == null ? "DESIGN & RENT" : can ? "RENT" : "NOT ENOUGH CASH";
+            bool go = d.Apt == 0 && (plan == null ? D(p).Cash >= total : can);
+            string cmd = plan == null ? "bcp.c aps plan " + d.Id : "bcp.c aps rent " + d.Id;
+            if (plan != null) AaBtn(o, L + ".e", F0, 300, 298, 344, 330, "bcp.c aps plan " + d.Id, AaBg, "EDIT", 10, PmText);
+            AaBtn(o, L + ".r", F0, 394, 298, 492, 330, cmd, go ? PmAcc : "0.3 0.2 0.18 1", label, label.Length > 6 ? 10 : 13, go ? AaOnText : "1 1 1 0.5");
         }
 
         List<AptDoor> BrowseList(BasePlayer p)

@@ -42,6 +42,7 @@
             "APARTMENT|size|Room size|A|choice|apartment|cell,apartment,vip|Starter cell 4x4, loft 6x6 2 floors, penthouse 8x8 3 floors (VIP).",
             "APARTMENT|vip|VIP players only|A|bool|off||",
             "APARTMENT|npc|NPC home (never for rent)|A|bool|off||",
+            "APARTMENT|pieces|Building piece limit|A|int|0|0,20,40,60,80,100,150,200|0 = server default (Pieces per home). Skills add to it.",
             "APARTMENT|keys|Keys the renter can give|A|int|5|0,1,2,3,5,8,10|",
             "APARTMENT|pin|Ally PIN allowed|A|bool|on||",
             "APARTMENT|party|Team walks in without a key|A|bool|on||",

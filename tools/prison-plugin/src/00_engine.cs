@@ -72,8 +72,10 @@
                 el.Raw = o.ToString(Formatting.None);
                 el.RawNoFade = FadeRx.Replace(el.Raw, "");
                 m.Els.Add(el);
-                if (el.Id != null) { List<El> l; if (!m.ById.TryGetValue(el.Id, out l)) m.ById[el.Id] = l = new List<El>(); l.Add(el); }
+                if (el.Id != null && !name.Contains(".rcap")) { List<El> l; if (!m.ById.TryGetValue(el.Id, out l)) m.ById[el.Id] = l = new List<El>(); l.Add(el); }
             }
+            // rounded-button caps (patches.py bca_round) share their button's id but come after it, so ById[id][0] stays the button
+            foreach (var el in m.Els) if (el.Id != null && el.Name.Contains(".rcap")) { List<El> l; if (!m.ById.TryGetValue(el.Id, out l)) m.ById[el.Id] = l = new List<El>(); l.Add(el); }
             // widths, so a fill bar can be stretched to its track (the export holds a sample fill)
             var widths = new Dictionary<string, float>();
             foreach (var el in m.Els)
@@ -216,7 +218,7 @@
                 else if (type == "UnityEngine.UI.Button" && el.Role == "")
                 {
                     if (v.Cmd.TryGetValue(el.Id, out val)) c["command"] = val;
-                    if (v.C.TryGetValue(el.Id, out val)) { if (c["normalColor"] != null) { c["normalColor"] = val; c["selectedColor"] = val; c["highlightedColor"] = Lighter(val); c["pressedColor"] = Lighter(val); } else c["color"] = val; }
+                    if (v.C.TryGetValue(el.Id, out val) && (string)c["normalColor"] != "0 0 0 0") { if (c["normalColor"] != null) { c["normalColor"] = val; c["selectedColor"] = val; c["highlightedColor"] = Lighter(val); c["pressedColor"] = Lighter(val); } else c["color"] = val; }
                 }
                 else if (type == "UnityEngine.UI.InputField")
                 {
@@ -226,13 +228,20 @@
                 }
                 else if ((type == "UnityEngine.UI.Image" || type == "UnityEngine.UI.RawImage") && el.Role == "")
                 {
-                    if (v.C.TryGetValue(el.Id, out val)) c["color"] = val;
+                    if (v.C.TryGetValue(el.Id, out val)) c["color"] = el.Name.Contains(".rcap") ? Opaque(val) : val;
                     if (c["itemid"] != null && v.It.TryGetValue(el.Id, out val)) c["itemid"] = "__ITEM_" + val + "__";
                 }
             }
             return o.ToString(Formatting.None);
         }
 
+        // rounded-button caps overlap a little: a see-through colour is blended onto the card colour so the overlap doesn't show
+        static string Opaque(string rgba)
+        {
+            var q = rgba.Split(' '); float r, g, b, a; if (q.Length < 4 || !float.TryParse(q[3], NumberStyles.Float, CultureInfo.InvariantCulture, out a) || a >= 0.99f) return rgba;
+            if (!float.TryParse(q[0], NumberStyles.Float, CultureInfo.InvariantCulture, out r) || !float.TryParse(q[1], NumberStyles.Float, CultureInfo.InvariantCulture, out g) || !float.TryParse(q[2], NumberStyles.Float, CultureInfo.InvariantCulture, out b)) return rgba;
+            return F(r * a + 0.122f * (1 - a)) + " " + F(g * a + 0.125f * (1 - a)) + " " + F(b * a + 0.129f * (1 - a)) + " 1";
+        }
         static string Lighter(string rgba)
         {
             var p = rgba.Split(' '); if (p.Length < 3) return rgba;
