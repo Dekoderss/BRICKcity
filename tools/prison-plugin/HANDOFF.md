@@ -100,11 +100,36 @@ what was NOT tested in game.
    reaches the client.
 4. **AddUI crash** (`RPC Error in AddUI: Object reference`) after the Piano Man window. The guessed fix (no skin id
    on item icons) is unconfirmed.
-5. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default
+5. **APARTMENTS ADMIN rework** (21_apsadmin.cs, `aps_admin()` in patches.py): the table, filter/sort dropdown, SELECT,
+   DELETE, RELOAD (moves the room to a new sky slot with MoveRoom, repairs the shell, checks walls/things/items after 10 s),
+   ACTIONS (bulk tools, BACKUPS of what was inside) and RENT SINCE WIPE (WipeCheck keys on SaveRestore.SaveCreatedTime;
+   every rent payment goes through RentPaid). /apsadmin, /aps admin and the /bca APS card open it; DOORS rules = /doors.
+   SELECT clicks redraw only the row mark, toolbar and footer so the scroll list keeps its place. Untested in game.
+   Round 2: the filter is one cycling button (12 filters, < goes back); right column tabs EDIT / LAYOUT (2D room plan
+   from Apt.Pieces) / RULES (door type, profile + room, door rules of the ticked doors, then server cfg via reflection)
+   / CITY (RentScalePct, happy hour = apsData.HappyUntil + HappyPct in RentFor, RentFreeze in ApsTick60, AutoEvict,
+   amnesty, +1 day for all, advertise, evict overdue). Door rules added: clock (game/server hours), tpin (E teleports
+   to R["in"] or the venue room; door itself stays shut), once (one E-entry per 24 h, apsData.Shift), pickable/picklevel/
+   pickalarm/pickin (lockpick minigame from 30_props.cs, PickEnd calls AaPicked for Def.Id "citydoor").
+   23_venues.cs: a public door with a PROFILE (restaurant/store/hotel/event/club/gym/office presets) + layout Design
+   (+ optional Design.Interior, a list of DThing prefabs relative to the room origin) gets its own sky room: an Apt with
+   Venue=true, Owner 0, PaidUntil far ahead, linked by R["venue"]. Interior missing -> DESIGN NOW builds a Staging Apt,
+   the admin goes in, /aps design done saves ThingsIn (no building blocks/drops/children) and builds the waiting doors.
+   Staging rooms are removed on load. Non-admins can't place things in venue rooms (CanBuild).
+   Round 3 (in-game test): CUI text/icons drawn over a button as siblings eat the click: make them children. A Text whose
+   rect is shorter than the font needs is hidden. patches.py bca_round() gives the APS/build windows the BCA look: rounded
+   buttons = caps named <menu>.rcapX_<id> (same id as the button, so View.Color/Hidden/Move reach them; engine keeps
+   ById[id][0] = the button and never recolours a see-through button). aps_rent body is code-drawn (FillApsRent): a
+   crooked taped note (CUI RectTransform "rotation"), day picker, design line. Rent flow: DESIGN & RENT opens the editor
+   on a virtual Apt (BuildSession.Virtual; base layout free, added pieces paid at rent, limit = door rule "pieces" or
+   PieceLimit + skill effect build.pieces), SAVE DESIGN goes back, RENT pays, builds, then teleports in (RentBuildThenEnter).
+   Rent logic: overdue days must be paid (no longer forgiven), refund is capped at TotalPaid, a bigger layout charges
+   the rent difference for the paid days, /aps home refuses jailed players.
+6. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default
    `piano`), each song has `Instrument` too, and a pianist only plays songs for his own instrument. Placed instruments
    (ItemModDeployable with StaticInstrument) are spawned and he sits at them; held ones (InstrumentTool) go into his
    belt and he plays standing. The held path on an NPC is untested in game.
-6. `tools/prison-plugin/export.json` hard-codes the old fade-in fix. A new export from MENUEshop must keep `fadeIn`
+7. `tools/prison-plugin/export.json` hard-codes the old fade-in fix. A new export from MENUEshop must keep `fadeIn`
    only on each menu's first element, or menus open black.
 
 ## 6. How to add a new idea from the owner
@@ -124,3 +149,19 @@ what was NOT tested in game.
 - Menu editor and projects: `M:\projectV3\PROJECTSV2\MENUEshopV22` (MENUEshop.exe, projects\Brick City Prison).
 - Old plugins to borrow logic from: BrickCityAPS, Limits, Link, NPC, PROF, Props, Quests, Zones (.cs). The owner
   can send them again.
+
+## Round 5 (2026-12-18): build editor redesign
+- build_editor window is 1160 x 640 (patches.py build_editor_layout). The plugin draws the pieces panel, tool row, piece limit, floor tabs, 10 x 8 grid (57 px cells) and LVL panel in FillBuildEditor (src/25_build.cs); the export keeps header, cost box and bottom buttons.
+- Palette = foundation (Square), triangle, maindoor (Door + airlock: spawns 2 side walls, BPiece.Net3/Net4, killed by KillPiece), stairs.
+- Drag and drop: each piece tile has 3 stacked Draggable copies (filter "bpiece", name bcp.build_editor.dg.<piece>.<n>); each grid cell has a Slot child (bcp.build_editor.L.g<x>_<y>.sl). OnCuiDraggableDrop places the piece. Untested in game: check the argument order (draggedSlot) and that clicks still reach the cells.
+- Floors above 1 open only with stairs below (FloorOpen); removing stairs drops planned pieces upstairs (BuildPrune).
+- LVL = wood free, stone/metal/HQM need Mason rank 1/2/3 (skill homestead.mason, effect build.tier, tier II col 0). TierOpen checks it in the editor and BuildUpgrade.
+- CanChangeGrade returns false inside any apartment for non-admins: hand-built blocks stay at their grade.
+- Rent window: red X, summary card with chips. Doors: MOVE LOCK saves to every ticked door; SHIFT + E in /aps select = all map doors of that model; admin FIX LOCK moves the lock of the picked doors (none picked = re-apply locks everywhere).
+
+## Round 6 (2026-12-18): the player's floor plan
+- Floor-1 "foundation" pieces = the room (FootMode / FootSet in 20_aps.cs). FootShell builds a floor + roof per square and walls on every outward edge for each storey (keys f<x>_<z>, r<x>_<z>_<h>, w<x>_<y>_<rot>_<storey>). Rooms without floor-1 squares keep the old full box.
+- One main door per room, floor 1, on an outside edge: it is the only entrance and exit (key "gf" frame + "gate"); its square is the airlock (side walls + inner cell door "air_f"/"air_door"). Entrance(), InsideSpot(), InAirlock() follow it. ShellPiece() pieces aren't spawned by SpawnPieces; LinkFoot() points them at shell nets after BuildRoutine.
+- Door rules: squares (room size, 0 = half the lot), storage (renter's storage points base), airsafe (no damage in the airlock), airclear (squares kept clear behind the airlock, default 2; CanBuild refuses there).
+- Skills: APS tree (was Cell Block). Floor Plan (apt.squares, replaces Decorator), Mason (build.tier), Stash/Hoarder storage.extra now add to the storage budget.
+- Rent planning starts empty; SAVE DESIGN needs squares + the door. Drops are logged to the console as "[build drop]".

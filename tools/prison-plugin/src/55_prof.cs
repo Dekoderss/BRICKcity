@@ -327,6 +327,9 @@
                 case "job.bonus": return "+" + n + "% job XP"; case "damage.melee": return "+" + n + "% melee"; case "damage.gun": return "+" + n + "% gun dmg"; case "damage.explosive": return "+" + n + "% boom";
                 case "damage.taken": return "-" + n + "% damage taken"; case "rent.discount": return "-" + n + "% rent"; case "storage.extra": return "+" + n + "% storage"; case "search.evade": return "-" + n + "% searched";
                 case "ore.sense": return "Ore sense " + n + "m";
+                case "build.tier": return "LVL " + (int)(v + 1) + " " + (v >= 3 ? "HQM" : v >= 2 ? "metal" : v >= 1 ? "stone" : "wood");
+                case "build.pieces": return "+" + n + " building pieces";
+                case "apt.squares": return "+" + n + " room squares";
             }
             return "+" + n + " " + k.Replace('.', ' ');
         }
@@ -880,11 +883,11 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                     RP(b, "climber", "Climber", "loot.extra", "ladder.wooden.wall", "Loot, forever.", 3),
                     RP(b, "big_haul", "Big Haul", "rep.bonus", "box.wooden.large", "More REP, forever.", 2)),
 
-                RT(h, "Cell Block", "Homestead", "lock.code", "Apartment, rent, storage", "Home is a cell with a view.", 30, new[] {
+                RT(h, "APS", "Homestead", "lock.code", "Apartment size, storage, building", "Home is a cell with a view.", 30, new[] {
                     RS(h, "cheap_rent", "Cheap Rent", 1, 0, "", "rent.discount", "lock.code", "Pay a little less rent.", 3, 3, 30),
                     RS(h, "footlocker", "Footlocker", 1, 1, "", "storage.extra", "box.wooden", "More apartment storage.", 3, 10, 30),
                     RS(h, "bars", "Reinforced Bars", 1, 2, "", "damage.taken", "door.hinged.metal", "Safer at home.", 3, 2, 30),
-                    RS(h, "decorator", "Decorator", 1, 3, "", "rep.bonus", "table", "A nice cell earns respect.", 3, 2, 30),
+                    RS(h, "floor_plan", "Floor Plan", 1, 3, "", "apt.squares", "building.planner", "A bigger room: more floor squares to draw.", 3, 4, 5),
                     RS(h, "early_riser", "Early Riser", 1, 4, "", "bag.cooldown", "sleepingbag", "Back on your feet sooner.", 3, 10, 30),
                     RS(h, "alarm", "Alarm Wire", 1, 5, "", "raid.quiet", "tincan.alarm", "Raids on you are spotted sooner.", 3, 10, 30),
                     RS(h, "landlord_friend", "Landlord's Friend", 2, 1, "", "rent.discount", "paper", "Even less rent.", 3, 3, 0, "cheap_rent:3"),
@@ -892,6 +895,7 @@ const string q = "quarry", l = "lifer", y = "yard", w = "wheelman", m = "shop", 
                     RS(h, "fortress", "Fortress", 2, 3, "", "damage.taken", "door.double.hinged.metal", "Home is safe.", 3, 3, 0, "bars:3"),
                     RS(h, "homebody", "Homebody", 2, 4, "", "heal.bonus", "bed", "Heal better at home.", 3, 10, 0, "early_riser:2"),
                     RS(h, "watchdog", "Watchdog", 2, 5, "", "raid.quiet", "electric.hbhfsensor", "Nobody sneaks in.", 3, 10, 0, "alarm:2"),
+                    RS(h, "mason", "Mason", 2, 0, "", "build.tier", "hammer", "Build and upgrade your room in stone, then metal, then HQM.", 3, 1, 5),
                     RS(h, "penthouse", "Penthouse", 4, 2, "", "rent.discount", "lock.code", "Live like the warden.", 1, 15, 0, "landlord_friend:3") },
                     RP(h, "rent_control", "Rent Control", "rent.discount", "lock.code", "Rent, forever.", 3),
                     RP(h, "hoarder", "Hoarder", "storage.extra", "box.wooden.large", "Storage, forever.", 5),

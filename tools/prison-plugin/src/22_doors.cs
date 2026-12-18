@@ -22,6 +22,7 @@
             "ACCESS|hours|Opening hours|PB|bool|off||Only opens between the hours below (game time).",
             "ACCESS|from|Opens at (hour)|PB|int|8|0,6,7,8,9,10,12,14,16,18,20,22|",
             "ACCESS|to|Closes at (hour)|PB|int|20|2,4,6,12,16,18,20,21,22,23,24|",
+            "ACCESS|clock|Opening hours follow|PB|choice|game|game,server|game = Rust day/night clock, server = the server's real clock.",
             "ACCESS|guards|Guards always get in|APB|bool|on||Players with the guard job.",
             "ACCESS|wanted|Keep out at wanted stars|APB|int|0|0,1,2,3,4,5|0 = off.",
             "ACCESS|jailed|Keep out jailed players|APB|bool|on||",
@@ -41,6 +42,11 @@
             "APARTMENT|size|Room size|A|choice|apartment|cell,apartment,vip|Starter cell 4x4, loft 6x6 2 floors, penthouse 8x8 3 floors (VIP).",
             "APARTMENT|vip|VIP players only|A|bool|off||",
             "APARTMENT|npc|NPC home (never for rent)|A|bool|off||",
+            "APARTMENT|pieces|Building piece limit|A|int|0|0,20,40,60,80,100,150,200|0 = server default (Pieces per home). Skills add to it.",
+            "APARTMENT|squares|Room size (floor squares)|A|int|0|0,4,6,8,12,16,20,24,32,48,64|0 = half the lot. The Floor Plan skill adds more.",
+            "APARTMENT|storage|Storage points for the renter|A|int|0|0,10,20,30,50,80,120,200|0 = server default (/limits). Storage skills add to it.",
+            "APARTMENT|airsafe|Airlock is a safe zone|A|bool|on||Nobody in the airlock gets hurt or hurts anyone.",
+            "APARTMENT|airclear|Squares kept clear behind the airlock|A|int|2|0,1,2,3|Nothing can be placed there: no traps at the door.",
             "APARTMENT|keys|Keys the renter can give|A|int|5|0,1,2,3,5,8,10|",
             "APARTMENT|pin|Ally PIN allowed|A|bool|on||",
             "APARTMENT|party|Team walks in without a key|A|bool|on||",
@@ -52,6 +58,13 @@
             "BUSINESS|staff|Staff keys the renter can give|B|int|3|0,1,2,3,5,8|",
             "BUSINESS|rename|Renter can name the shop|B|bool|on||",
             "BUSINESS|knock|Tell the renter about visitors when closed|B|bool|on||",
+            "INTERACT|prompt|Rent popup when looked at|A|bool|on||Off = no RENT popup and E does nothing on a free door.",
+            "INTERACT|tpin|E takes them inside (teleport)|PB|bool|off||E on the door = teleport to the inside spot (APARTMENTS ADMIN > RULES > SET INSIDE SPOT). Outside opening hours E does nothing.",
+            "INTERACT|once|Only once per 24 h (a shift)|PB|bool|off||With E takes them inside: each player gets in once a day.",
+            "INTERACT|pickable|Can be lockpicked (E with a lockpick)|APB|bool|off||Players without access press E holding a lockpick (cfg Lockpicks).",
+            "INTERACT|picklevel|Lockpick difficulty|APB|int|2|1,2,3|1 = 3 easy pins, 3 = 5 hard pins.",
+            "INTERACT|pickalarm|Tell the renter about a pick attempt|APB|bool|on||",
+            "INTERACT|pickin|A picked apartment lets them in|A|bool|on||Off = the lock clicks but the room stays shut.",
         };
         class DoorRule { public string Group, Key, Label, Cats, Kind, Def, Hint; public string[] Opts; }
         static readonly List<DoorRule> DoorRules = DoorRuleText.Select(s => s.Split('|')).Select(f => new DoorRule { Group = f[0], Key = f[1], Label = f[2], Cats = f[3], Kind = f[4], Def = f[5], Opts = f[6] == "" ? new string[0] : f[6].Split(','), Hint = f[7] }).ToList();
@@ -130,7 +143,7 @@
         }
 
         // ---------- MOVE EXIT / MOVE LOCK: the admin is taken to the door's exit, aims, presses E to save
-        class DoorPlace { public int Id; public bool Lock; public Timer T; public Vector3 Hit, Normal; public bool Has; }
+        class DoorPlace { public int Id; public bool Lock; public List<int> Also = new List<int>(); public Timer T; public Vector3 Hit, Normal; public bool Has; }
         readonly Dictionary<ulong, DoorPlace> doorPlaces = new Dictionary<ulong, DoorPlace>();
         void PlaceStart(BasePlayer p, AptDoor d, bool lockMode)
         {
@@ -138,10 +151,11 @@
             global::Door e; doorEnt.TryGetValue(d.Id, out e);
             if (lockMode && (e == null || e.IsDestroyed || !(e.GetSlot(BaseEntity.Slot.Lock) is CodeLock))) { Msg(p, "That door has no city lock (rule \"Code lock on the door\" is off)."); return; }
             var k = new DoorPlace { Id = d.Id, Lock = lockMode };
+            if (lockMode) k.Also = Targets(DU(p)).Where(x => x.Id != d.Id).Select(x => x.Id).ToList();   // the other ticked doors get the same spot on E
             doorPlaces[p.userID] = k;
             CuiHelper.DestroyUi(p, "bcp.doors"); CloseTop(p);
             Teleport(p, d.Exit);
-            Msg(p, lockMode ? "MOVE LOCK for " + d.Label + ": aim at the door, the lock follows. E = save, /doors = cancel." : "MOVE EXIT for " + d.Label + ": aim where players should come out (green ball). E = save, /doors = cancel.");
+            Msg(p, lockMode ? "MOVE LOCK for " + d.Label + (k.Also.Count > 0 ? " (+" + k.Also.Count + " ticked doors)" : "") + ": aim at the door, the lock follows. E = save, /doors = cancel." : "MOVE EXIT for " + d.Label + ": aim where players should come out (green ball). E = save, /doors = cancel.");
             k.T = timer.Every(0.1f, () => PlaceTick(p, k));
             timer.Once(180f, () => { DoorPlace cur; if (doorPlaces.TryGetValue(p.userID, out cur) && cur == k) { PlaceStop(p, true); Msg(p, "Placing timed out, nothing saved."); } });
         }
@@ -176,7 +190,8 @@
                 global::Door e; doorEnt.TryGetValue(k.Id, out e); var l = e != null ? e.GetSlot(BaseEntity.Slot.Lock) : null;
                 if (l == null || l.transform.parent == null) { PlaceStop(p, true); return true; }
                 var lp = l.transform.localPosition; d.LX = lp.x; d.LY = lp.y; d.LZ = lp.z; d.LSet = true; d.LFlip = l.transform.localRotation != Quaternion.identity;
-                Msg(p, "Lock spot saved for " + d.Label + ". COPY LOCK puts it in the same spot on the ticked doors.");
+                int n = 0; foreach (var id in k.Also) { AptDoor o2; if (!apsData.Doors.TryGetValue(id, out o2)) continue; o2.LX = d.LX; o2.LY = d.LY; o2.LZ = d.LZ; o2.LSet = true; o2.LFlip = d.LFlip; DoorApply(o2); n++; }
+                Msg(p, "Lock spot saved for " + d.Label + (n > 0 ? " and " + n + " other ticked door(s)" : "") + ".");
             }
             else { var x = k.Hit + Vector3.up * 0.1f; d.EX = x.x; d.EY = x.y; d.EZ = x.z; Msg(p, "Exit spot saved for " + d.Label + ". COPY EXIT gives the ticked doors the same spot."); }
             DoorLog(d, (k.Lock ? "Lock" : "Exit") + " moved by " + p.displayName);
@@ -220,6 +235,7 @@
             if (p == null || l == null) return null;
             var d = DoorOfLock(l); if (d == null) return null;
             var de = l.GetParentEntity() as global::Door; if (de != null && de.IsOpen()) return true;   // closing is always fine
+            if (d.Cat != "apartment" && RB(d, "tpin") && !IsAdmin(p)) return false;   // E teleports inside instead (AaTryEnter)
             if (d.Cat == "apartment")
             {
                 if (!d.Enabled || d.NpcHome) { Msg(p, d.NpcHome ? "Somebody lives here. No answer." : "This door is closed for now."); return IsAdmin(p) ? (object)true : false; }
@@ -252,6 +268,7 @@
         // the doors that aren't apartments, when they open (also without a lock: then it is shut again if the rules say no)
         void DoorOpenedOther(BasePlayer p, global::Door door, AptDoor d)
         {
+            if (RB(d, "tpin") && !IsAdmin(p)) { door.SetOpen(false); return; }
             var locked = door.GetSlot(BaseEntity.Slot.Lock) != null && cityLocks.Contains(door.GetSlot(BaseEntity.Slot.Lock).net.ID.Value);
             if (!locked)
             {
@@ -289,7 +306,7 @@
                 return null;
             }
             // public
-            if (RB(d, "hours") && !InHours(d)) return "Open " + RI(d, "from") + ":00 - " + RI(d, "to") + ":00 (game time).";
+            if (RB(d, "hours") && !InHours(d)) return "Open " + RI(d, "from") + ":00 - " + RI(d, "to") + ":00" + (RuleGet(d, "clock") == "server" ? "." : " (game time).");
             switch (RuleGet(d, "who"))
             {
                 case "residents": if (AptOf(p.userID) == null && !apsData.Apts.Values.Any(a => a.Keys.ContainsKey(p.userID))) return "Residents only."; break;
@@ -310,7 +327,7 @@
             }
             return null;
         }
-        bool InHours(AptDoor d) { float h = GameHour(); int a = RI(d, "from"), b = RI(d, "to"); return a <= b ? h >= a && h < b : h >= a || h < b; }
+        bool InHours(AptDoor d) { float h = RuleGet(d, "clock") == "server" ? DateTime.Now.Hour + DateTime.Now.Minute / 60f : GameHour(); int a = RI(d, "from"), b = RI(d, "to"); return a <= b ? h >= a && h < b : h >= a || h < b; }
 
         void DoorAllowed(BasePlayer p, AptDoor d)
         {
@@ -352,7 +369,7 @@
             if (!TakeCash(p, cost, "business rent " + d.Label)) { Msg(p, "Not enough cash: " + days + " day(s) cost " + Money(cost) + "."); return; }
             var fresh = d.Owner == 0;
             if (fresh) { d.Owner = p.userID; d.OwnerName = p.displayName; d.Keys.Clear(); d.ShopOpen = false; d.ShopName = ""; d.Since = Now(); }
-            d.PaidUntil = from + days * 86400L; d.Overdue = 0; TakenToday(cost);
+            d.PaidUntil = from + days * 86400L; d.Overdue = 0; RentPaid(p.userID, p.displayName, cost);
             DoorLog(d, (fresh ? "Rented by " : "Rent paid by ") + p.displayName + " +" + days + "d");
             Msg(p, (fresh ? "You run " + d.Label + " now. Open it to customers in /mydoors." : "Paid " + days + " day(s).") + " Rent runs until " + Date(d.PaidUntil) + ".");
             Log("aps", p.displayName + (fresh ? " rented business " : " paid business ") + d.Label); ApsSave();
@@ -389,8 +406,9 @@
             var e = LookAt(p, 8f) as global::Door; if (e == null || e.net == null) return false;
             if (gateByNet.ContainsKey(e.net.ID.Value)) { Msg(p, "That's an apartment's own gate."); return true; }
             k.Prefab = e.PrefabName;
+            if (p.serverInput.IsDown(BUTTON.SPRINT)) { CmdDoorSelect(p, new[] { "all" }); return true; }   // SHIFT + E: every map door of this kind
             if (k.Nets.Remove(e.net.ID.Value)) Msg(p, "Unselected. " + k.Nets.Count + " door(s) selected.");
-            else { k.Nets.Add(e.net.ID.Value); MarkerShow(p, e.transform.position, "goal", 60f); Msg(p, "Selected" + (doorByNet.ContainsKey(e.net.ID.Value) ? " (already a city door)" : "") + ". " + k.Nets.Count + " door(s). E on more, /aps select all = every door like it, /aps select done = add them."); }
+            else { k.Nets.Add(e.net.ID.Value); MarkerShow(p, e.transform.position, "goal", 60f); Msg(p, "Selected" + (doorByNet.ContainsKey(e.net.ID.Value) ? " (already a city door)" : "") + ". " + k.Nets.Count + " door(s). E on more, SHIFT + E = every door like it, /aps select done = add them."); }
             return true;
         }
         void CmdDoorSelect(BasePlayer p, string[] a)
@@ -401,7 +419,7 @@
                 case "":
                 case "start":
                     doorPicks[p.userID] = new DoorPick(); CloseTop(p); CuiHelper.DestroyUi(p, "bcp.doors");
-                    Msg(p, "DOOR SELECT: look at a door and press E (again = unselect). /aps select all = every map door of that kind, /aps select near 30 = within 30 m, /aps select done [apartment|public|business] = add them, /aps select cancel.");
+                    Msg(p, "DOOR SELECT: look at a door and press E (again = unselect). SHIFT + E or /aps select all = every map door of that kind, /aps select near 30 = within 30 m, /aps select done [apartment|public|business] = add them, /aps select cancel.");
                     return;
                 case "cancel": doorPicks.Remove(p.userID); Msg(p, "Door select cancelled."); return;
                 case "clear": if (k != null) k.Nets.Clear(); Msg(p, "Selection cleared."); return;
@@ -410,6 +428,7 @@
                 {
                     if (k == null) { doorPicks[p.userID] = k = new DoorPick(); }
                     var look = LookAt(p, 8f) as global::Door; if (look != null) k.Prefab = look.PrefabName;
+                    if (k.Prefab == "") { global::Door fe; int fid = AV(p).AdminSel != 0 ? AV(p).AdminSel : DU(p).Focus; if (doorEnt.TryGetValue(fid, out fe) && fe != null && !fe.IsDestroyed) k.Prefab = fe.PrefabName; }
                     if (k.Prefab == "") { Msg(p, "Look at a door first (or select one with E)."); return; }
                     float range = 0; if (Arg(a, 0) == "near" && !float.TryParse(Arg(a, 1, "30"), NumberStyles.Float, CultureInfo.InvariantCulture, out range)) range = 30;
                     int before = k.Nets.Count;
@@ -687,71 +706,74 @@
             var cards = new List<Action<List<string>, string>>();
             var o = new List<string>();
             o.Add(E("bcp.mine", "Overlay", "{\"type\":\"UnityEngine.UI.Image\",\"color\":\"0 0 0 0.72\",\"material\":\"assets/content/ui/uibackgroundblur.mat\"}," + Full() + ",{\"type\":\"NeedsCursor\"},{\"type\":\"NeedsKeyboard\"}"));
-            o.Add(E("bcp.mine.w", "bcp.mine", Img(PmBg) + ",{\"type\":\"RectTransform\",\"anchormin\":\"0.5 0.5\",\"anchormax\":\"0.5 0.5\",\"offsetmin\":\"-480 -300\",\"offsetmax\":\"480 300\"},{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"0 0 0 0.6\",\"distance\":\"2 -2\"}"));
-            o.Add(E("bcp.mine.hd", "bcp.mine.w", Img(PmHead) + "," + Rt(0, 0, 960, 60)));
-            o.Add(E("bcp.mine.hd.a", "bcp.mine.hd", Img(PmAcc) + "," + Rt(0, 0, 5, 60)));
-            o.Add(E("bcp.mine.hd.t", "bcp.mine.hd", Tx("MY DOORS", 26, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(22, 2, 300, 40)));
-            o.Add(E("bcp.mine.hd.s", "bcp.mine.hd", Tx("Your apartment, your businesses and the doors you hold a key to.  Cash: " + Money(D(p).Cash), 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 38, 600, 56)));
-            Button(o, "bcp.mine.find", "bcp.mine.hd", 640, 14, 810, 46, "bcp.c mydoors find", PmBtn, "FIND A PLACE TO RENT", 10, PmText);
-            Button(o, "bcp.mine.x", "bcp.mine.hd", 818, 14, 940, 46, "bcp.c mydoors close", PmBtn, "CLOSE", 12, PmText);
-            float y = 72; int k = 0;
+            int wAt = o.Count;   // the window goes here once its height is known (it fits what it holds)
+            o.Add(E("bcp.mine.hd", "bcp.mine.w", Img("0.094 0.09 0.082 1") + "," + Rt(0, 0, 960, 56)));
+            o.Add(E("bcp.mine.hd.bg", "bcp.mine.hd", AaPng("shape-1sl8vd71hi2153.png", PmAcc) + "," + Rt(16, 10, 50, 44)));
+            o.Add(E("bcp.mine.hd.i", "bcp.mine.hd", AaPng("shape-16wpar6jnenrw.png", "0.1 0.06 0.04 1") + "," + Rt(21, 15, 45, 39)));
+            o.Add(E("bcp.mine.hd.t", "bcp.mine.hd", Tx("MY DOORS", 19, PmText) + "," + Rt(62, 6, 400, 34)));
+            o.Add(E("bcp.mine.hd.s", "bcp.mine.hd", Tx("Your apartment, businesses and keys   -   cash <color=#d9b461>" + Money(D(p).Cash) + "</color>", 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(62, 31, 600, 49)));
+            AaBtn(o, "bcp.mine.find", "bcp.mine.hd", 726, 13, 904, 43, "bcp.c mydoors find", AaBg, "FIND A PLACE TO RENT", 10, PmText);
+            AaBtn(o, "bcp.mine.x", "bcp.mine.hd", 912, 12, 944, 44, "bcp.c mydoors close", "0.62 0.2 0.16 1", "X", 14, "1 1 1 1");
+            float y = 68; int k = 0;
             Func<string, float, string> card = (title, h) =>
             {
                 var n = "bcp.mine.c" + k++;
-                o.Add(E(n + ".sh", "bcp.mine.w", Img("0 0 0 0.45") + "," + Rt(18, y + 3, 944, y + h + 3)));
-                o.Add(E(n, "bcp.mine.w", Img(PmCard) + "," + Rt(16, y, 942, y + h)));
-                o.Add(E(n + ".t", n, Tx(title, 16, PmText, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(14, 6, 600, 32)));
-                y += h + 12; return n;
+                o.Add(E(n, "bcp.mine.w", Img("0.15 0.143 0.134 1") + "," + Rt(16, y, 944, y + h)));
+                o.Add(E(n + ".t", n, Tx(title, 15, PmText) + "," + Rt(14, 6, 600, 32)));
+                y += h + 8; return n;
             };
             if (off != null)
             {
                 var n = card("FOR RENT: " + Up(off.Label), 110);
                 o.Add(E(n + ".i", n, Tx("A business in " + off.Block + ". " + Money(BizRent(off)) + " per day, up to " + RI(off, "maxdays") + " days ahead. You get the keys, decide when it's open and can give staff keys." + (off.Desc != "" ? "\n" + off.Desc : ""), 11, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 900, 70)));
                 var ds = new[] { 1, 3, 7 };
-                for (int i = 0; i < 3; i++) Button(o, n + ".r" + i, n, 14 + i * 170, 74, 178 + i * 170, 102, "bcp.c mydoors bizrent " + off.Id + " " + ds[i], i == 0 ? PmAcc : PmBtn, "RENT " + ds[i] + " DAY" + (ds[i] > 1 ? "S" : "") + "  " + Money((long)BizRent(off) * ds[i]), 10, i == 0 ? "0.08 0.05 0.03 1" : PmText);
+                for (int i = 0; i < 3; i++) AaBtn(o, n + ".r" + i, n, 14 + i * 170, 74, 178 + i * 170, 102, "bcp.c mydoors bizrent " + off.Id + " " + ds[i], i == 0 ? PmAcc : AaBg, "RENT " + ds[i] + " DAY" + (ds[i] > 1 ? "S" : "") + "  " + Money((long)BizRent(off) * ds[i]), 10, i == 0 ? AaOnText : PmText);
             }
             if (apt != null)
             {
                 var d = DoorOf(apt); var left = apt.PaidUntil - Now();
-                var n = card("APARTMENT " + Up(d.Label), 120);
+                var n = card("APARTMENT " + Up(d.Label), 108);
                 o.Add(E(n + ".i", n, Tx(d.Block + "  -  " + SizeName(apt.Size) + "  -  " + Money(RentFor(apt, p)) + "/day  -  " + (left > 0 ? "paid for " + Dur(left) : "OVERDUE " + Dur(-left)) + "  -  " + apt.Keys.Count + " keys given", 11, left < 12 * 3600 ? "1 0.6 0.5 1" : PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 900, 54)));
                 var b = new[] { "aptcmd pay 1|PAY 1 DAY", "aptcmd pay max|PAY MAX", "apt aps_keys|KEYS & PIN", "apt aps_upgrade|LAYOUT", "aptcmd home|GO HOME", "apt aps_leave|GIVE BACK" };
-                for (int i = 0; i < b.Length; i++) { var x = b[i].Split('|'); Button(o, n + ".b" + i, n, 14 + i * 150, 66, 158 + i * 150, 96, "bcp.c mydoors " + x[0], i == 0 ? PmAcc : PmBtn, x[1], 10, i == 0 ? "0.08 0.05 0.03 1" : PmText); }
+                for (int i = 0; i < b.Length; i++) { var x = b[i].Split('|'); AaBtn(o, n + ".b" + i, n, 14 + i * 151, 64, 159 + i * 151, 94, "bcp.c mydoors " + x[0], i == 0 ? PmAcc : AaBg, x[1], 10, i == 0 ? AaOnText : PmText); }
             }
             foreach (var d in biz)
             {
                 var left = d.PaidUntil - Now(); var n = card("BUSINESS " + Up(d.ShopName != "" ? d.ShopName : d.Label), 170);
                 o.Add(E(n + ".i", n, Tx(d.Label + ", " + d.Block + "  -  " + Money(BizRent(d)) + "/day  -  " + (left > 0 ? "paid for " + Dur(left) : "OVERDUE, " + RI(d, "grace") + " h to pay") + "  -  " + (d.ShopOpen || !RB(d, "owneropen") ? "OPEN to customers" : "CLOSED"), 11, left < 12 * 3600 ? "1 0.6 0.5 1" : PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 900, 54)));
-                if (RB(d, "owneropen")) Button(o, n + ".op", n, 14, 60, 164, 90, "bcp.c mydoors open " + d.Id, d.ShopOpen ? PmGood : "0.26 0.11 0.09 1", d.ShopOpen ? "OPEN  (click to close)" : "CLOSED  (click to open)", 10, d.ShopOpen ? "0.06 0.08 0.03 1" : "1 0.65 0.6 1");
-                Button(o, n + ".p1", n, 170, 60, 290, 90, "bcp.c mydoors bizrent " + d.Id + " 1", PmAcc, "PAY 1 DAY", 10, "0.08 0.05 0.03 1");
-                Button(o, n + ".p7", n, 296, 60, 416, 90, "bcp.c mydoors bizrent " + d.Id + " 30", PmBtn, "PAY MAX", 10, PmText);
-                Button(o, n + ".mk", n, 422, 60, 520, 90, "bcp.c mydoors mark " + d.Id, PmBtn, "MARK", 10, PmText);
+                if (RB(d, "owneropen")) AaBtn(o, n + ".op", n, 14, 60, 164, 90, "bcp.c mydoors open " + d.Id, d.ShopOpen ? PmGood : "0.26 0.11 0.09 1", d.ShopOpen ? "OPEN  (click to close)" : "CLOSED  (click to open)", 10, d.ShopOpen ? "0.06 0.08 0.03 1" : "1 0.65 0.6 1");
+                AaBtn(o, n + ".p1", n, 170, 60, 290, 90, "bcp.c mydoors bizrent " + d.Id + " 1", PmAcc, "PAY 1 DAY", 10, AaOnText);
+                AaBtn(o, n + ".p7", n, 296, 60, 416, 90, "bcp.c mydoors bizrent " + d.Id + " 30", AaBg, "PAY MAX", 10, PmText);
+                AaBtn(o, n + ".mk", n, 422, 60, 520, 90, "bcp.c mydoors mark " + d.Id, AaBg, "MARK", 10, PmText);
                 var sure = DU(p).Sure == "giveup" + d.Id;
-                Button(o, n + ".gu", n, 526, 60, 650, 90, "bcp.c mydoors giveup " + d.Id, sure ? PmRed : PmBtn, sure ? "SURE? CLICK AGAIN" : "GIVE IT BACK", 10, PmText);
+                AaBtn(o, n + ".gu", n, 526, 60, 650, 90, "bcp.c mydoors giveup " + d.Id, sure ? PmRed : AaBg, sure ? "SURE? CLICK AGAIN" : "GIVE IT BACK", 10, PmText);
                 if (RB(d, "rename"))
                 {
-                    o.Add(E(n + ".nb", n, Img(PmBox) + "," + Rt(656, 60, 912, 90)));
+                    o.Add(E(n + ".nb", n, Img("0.07 0.068 0.064 1") + "," + Rt(656, 60, 912, 90)));
                     if (d.ShopName == "") o.Add(E(n + ".np", n + ".nb", Tx("shop name, Enter", 10, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(8, 0, 250, 30)));
                     o.Add(E(n + ".ni", n + ".nb", PmInput(d.ShopName, "bcp.c mydoors name " + d.Id, 11, "MiddleLeft", 24) + "," + Rt(8, 0, 250, 30)));
                 }
                 o.Add(E(n + ".sl", n, Tx("STAFF KEYS " + d.Keys.Count + "/" + RI(d, "staff"), 10, PmDim, "MiddleLeft") + "," + Rt(14, 100, 200, 116)));
                 if (d.Keys.Count < RI(d, "staff"))
                 {
-                    o.Add(E(n + ".sb", n, Img(PmBox) + "," + Rt(14, 122, 214, 152)));
+                    o.Add(E(n + ".sb", n, Img("0.07 0.068 0.064 1") + "," + Rt(14, 122, 214, 152)));
                     o.Add(E(n + ".sp", n + ".sb", Tx("player name, Enter", 10, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(8, 0, 196, 30)));
                     o.Add(E(n + ".si", n + ".sb", PmInput("", "bcp.c mydoors staff " + d.Id + " add", 11, "MiddleLeft", 32) + "," + Rt(8, 0, 196, 30)));
                 }
                 for (int i = 0; i < d.Keys.Count && i < 5; i++)
-                    Button(o, n + ".k" + i, n, 222 + i * 140, 122, 356 + i * 140, 152, "bcp.c mydoors staff " + d.Id + " del " + d.Keys[i], PmBtn, NameOf(d.Keys[i]) + "  x", 10, PmText);
+                    AaBtn(o, n + ".k" + i, n, 222 + i * 140, 122, 356 + i * 140, 152, "bcp.c mydoors staff " + d.Id + " del " + d.Keys[i], AaBg, NameOf(d.Keys[i]) + "  x", 10, PmText);
             }
-            foreach (var d in staffOf) { var n = card("STAFF AT " + Up(d.ShopName != "" ? d.ShopName : d.Label), 70); o.Add(E(n + ".i", n, Tx("Run by " + d.OwnerName + ". Your staff key opens it any time.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); Button(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, PmBtn, "MARK", 10, PmText); }
-            foreach (var a2 in keyApts) { var d = DoorOf(a2); var n = card("KEY TO " + Up(d.Label), 70); o.Add(E(n + ".i", n, Tx(a2.OwnerName + "'s apartment in " + d.Block + ". Open the door to walk in.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); Button(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, PmBtn, "MARK", 10, PmText); }
+            foreach (var d in staffOf) { var n = card("STAFF AT " + Up(d.ShopName != "" ? d.ShopName : d.Label), 70); o.Add(E(n + ".i", n, Tx("Run by " + d.OwnerName + ". Your staff key opens it any time.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); AaBtn(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, AaBg, "MARK", 10, PmText); }
+            foreach (var a2 in keyApts) { var d = DoorOf(a2); var n = card("KEY TO " + Up(d.Label), 70); o.Add(E(n + ".i", n, Tx(a2.OwnerName + "'s apartment in " + d.Block + ". Open the door to walk in.", 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 34, 700, 60))); AaBtn(o, n + ".mk", n, 780, 34, 912, 60, "bcp.c mydoors mark " + d.Id, AaBg, "MARK", 10, PmText); }
             if (k == 0)
             {
                 var n = card("NOTHING YET", 110);
                 o.Add(E(n + ".i", n, Tx("You don't rent anything and hold no keys. Rent an apartment at the housing office, or find a business door marked FOR RENT and try to open it.", 11, PmDim, "UpperLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 36, 900, 70)));
-                Button(o, n + ".b", n, 14, 72, 250, 100, "bcp.c mydoors find", PmAcc, "FIND AN APARTMENT", 11, "0.08 0.05 0.03 1");
+                AaBtn(o, n + ".b", n, 14, 72, 250, 100, "bcp.c mydoors find", PmAcc, "FIND AN APARTMENT", 11, AaOnText);
             }
-            if (y > 600) o.Add(E("bcp.mine.more", "bcp.mine.w", Tx("(more below the window: close something you don't need)", 9, PmDim, "MiddleCenter") + "," + Rt(0, 580, 960, 598)));
+            float H = Math.Min(Math.Max(y + 8, 200), 680);
+            o.Insert(wAt, E("bcp.mine.w", "bcp.mine", Img("0.078 0.082 0.086 0.97") + ",{\"type\":\"RectTransform\",\"anchormin\":\"0.5 0.5\",\"anchormax\":\"0.5 0.5\",\"offsetmin\":\"-480 " + F(-H / 2) + "\",\"offsetmax\":\"480 " + F(H / 2) + "\"}"));
+            o.Insert(wAt + 1, E("bcp.mine.cc", "bcp.mine.w", AaPng("textures-tex-concrete.png", "1 1 1 0.05") + "," + Full()));
+            if (y > 680) o.Add(E("bcp.mine.more", "bcp.mine.w", Tx("(more below: give back something you don't need)", 9, PmDim, "MiddleCenter") + "," + Rt(0, 660, 960, 678)));
             SetSend(p, o, "bcp.mine");
         }

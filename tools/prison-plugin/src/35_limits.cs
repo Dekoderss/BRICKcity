@@ -72,7 +72,13 @@
         }
         int FootlockerRank(ulong id) { return Mathf.Clamp(SkillRank(id, "cellblock.footlocker"), 0, 3); }
         int BudgetFor(int baseBudget, int rank) { return rank <= 0 ? baseBudget : baseBudget + Mathf.RoundToInt(baseBudget * limitData.Perk[rank - 1] / 100f); }
-        int StorageBudget(ulong id) { return BudgetFor(limitData.Base, FootlockerRank(id)); }
+        // the renter's door can set its own base (rule "storage"); Footlocker works as before, Stash / Hoarder (storage.extra) add on top
+        int StorageBudget(ulong id)
+        {
+            var apt = AptOf(id); var d = apt != null ? DoorOf(apt) : null; int b = d != null && RI(d, "storage") > 0 ? RI(d, "storage") : limitData.Base;
+            double more = Math.Max(0, Effect(id, "storage.extra") - FootlockerRank(id) * 10.0);
+            return BudgetFor(b, FootlockerRank(id)) + (int)Math.Round(b * more / 100.0);
+        }
         void LimitsRecount() { limitsOver = placedBy.Keys.Count(id => StorageUsed(id) > StorageBudget(id)); }
 
         // ---------- hooks: block over-limit placing, count what gets placed and destroyed
@@ -80,7 +86,8 @@
         {
             var p = planner?.GetOwnerPlayer(); if (p == null || !Real(p)) return null;
             var item = planner.GetItem(); if (item == null) return null;
-            if (!IsAdmin(p) && InAirlock(target.GetWorldPosition())) { Msg(p, "Nothing can be placed in the airlock: the entrance stays clear."); return false; }
+            if (!IsAdmin(p) && InEntranceZone(target.GetWorldPosition(), false)) { Msg(p, "Nothing can be placed in the airlock or the first squares behind it: the entrance stays clear."); return false; }
+            var va = AptAt(target.GetWorldPosition()); if (!IsAdmin(p) && va != null && va.Venue) { Msg(p, "This room belongs to the city: nothing can be placed here."); return false; }
             var zoneBlock = ZoneBuildBlock(p, item.info.shortname, prefab); if (zoneBlock != null) { Msg(p, zoneBlock); return false; }
             if (permission.UserHasPermission(p.UserIDString, PermBypassLimits)) return null;
             var r = Rule(item.info.shortname); if (r == null) return null;

@@ -287,6 +287,7 @@
             picks.Remove(p.userID);
             if (Top(p) == "prop_minigame") { Hide(p, "prop_minigame"); Stack(p).Clear(); }
             Interface.CallHook("OnBcLockpick", p, g.Def.Id, ok);
+            if (g.Def.Id == "citydoor") { if (ok) AaPicked(p, g.Spot); return; }   // a city door picked from the door rules (21_apsadmin.cs)
             if (!ok) { if (g.Def.CooldownMin > 0) propCool[CoolKey(g.Spot, g.Def, p)] = Now() + 60; return; }
             var door = g.Spot.Net != 0 ? BaseNetworkable.serverEntities.Find(new NetworkableId(g.Spot.Net)) as global::Door : null;
             if (door != null) { door.SetFlag(BaseEntity.Flags.Open, true); door.SendNetworkUpdateImmediate(); }

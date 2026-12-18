@@ -145,16 +145,20 @@ def hud(menu_id, els):
     return out
 
 def aps_rent(els):
-    P2 = els[0]['name'] + '.'
-    for e in els:   # the balance line: bigger, bold, on its own dark plate with an accent edge
-        if e['name'].startswith(P2 + 'balance_'):
-            t = comp(e, 'UnityEngine.UI.Text'); t['fontSize'], t['font'], t['align'] = 14, 'robotocondensed-bold.ttf', 'MiddleLeft'
-            r = rt(e); r['offsetmin'], r['offsetmax'] = '30 -330.67', '282.67 -298.67'
-            i = els.index(e)
-            els.insert(i, {'name': P2 + 'balance_plate', 'parent': e['parent'], 'components': img(CARD + ' 1', '16 -330.67', '282.67 -298.67')})
-            els.insert(i + 1, {'name': P2 + 'balance_edge', 'parent': P2 + 'balance_plate', 'components': img(ACCENT + ' 1', '0 -32', '3 0')})
-            break
-    return els
+    # the rent window body is drawn in code (FillApsRent in 20_aps.cs): taped note, rounded BCA-style buttons, day picker.
+    # Kept from the export: window, header with badge + title, and the room summary card.
+    P2 = els[0]['name'] + '.'; out = []
+    keep = ('outside', 'frame', 'window_', 'concrete_', 'header_', 'title_badge_', 'icon_key_round_49j4', 'title_', 'summary_', 'thumb_', 'kind_', 'specs_', 'price_per_day_', 'per_day_')
+    for e in els:
+        n = e['name'][len(P2):]
+        if e is els[0] or n.startswith(keep) and not n.startswith('title_badge_x'): out.append(e)
+    for e in out:
+        if e['name'].startswith(P2 + 'title_') and comp(e, 'UnityEngine.UI.Text'): rt(e)['offsetmin'], rt(e)['offsetmax'] = '58.67 -39', '440 -11'   # no subtitle; 19 pt needs > 22 px
+        for c in e['components']:
+            if 'color' not in c or c['type'] == 'RectTransform': continue
+            if c['type'] == 'UnityEngine.UI.Outline': c['color'] = '0 0 0 0.6'; continue
+            rgb, a = c['color'].rsplit(' ', 1); c['color'] = HUD_MAP.get(rgb, rgb) + ' ' + a
+    return out
 
 def prof_skills(els):
     # the Skills tab body is drawn in code (FillSkills in 55_prof.cs): keep the window, header and tabs, drop the rest
@@ -165,9 +169,147 @@ def prof_skills(els):
         out.append(e)
     return out
 
+def aps_admin(els):
+    # the door list, its tabs and pager are drawn in code (FillApsAdmin in 21_apsadmin.cs): scroll list, one FILTER button,
+    # SELECT / DELETE / RELOAD / ACTIONS. Five stat cards make room for a sixth (rent since wipe), calm /bca colours.
+    P2 = els[0]['name'] + '.'; gone = set(); out = []
+    drop = ('tab_', 'table_header_', 'row_', 'table_footer_', 'prev_page_', 'next_page_', 'subtitle_',
+            'hazard_stripe_', 'tag_', 'close_')   # header clutter; the close X is now the code-drawn BACK TO BCA button
+    for e in els:
+        n = e['name'][len(P2):]
+        head_text = e['parent'] == P2 + 'frame' and n.startswith('text_') and rt(e)['offsetmin'].endswith('-188')
+        if e['parent'] in gone or n.startswith(drop) or head_text:
+            gone.add(e['name']); continue
+        out.append(e)
+    stats = [e for e in out if e['parent'] == P2 + 'frame' and e['name'][len(P2):].startswith('stat_')]
+    for i, e in enumerate(stats):
+        r = rt(e); x = 16 + i * 163; r['offsetmin'], r['offsetmax'] = fmt(x, -100), fmt(x + 153, -58)   # shorter, closer to the title
+        for c in out:
+            if c['parent'] != e['name']: continue
+            cn, cr = c['name'][len(P2):], rt(c); x0, x1 = xy(cr['offsetmin'])[0], xy(cr['offsetmax'])[0]
+            y0, y1 = (-17, -5) if cn.startswith('text_') else (-39, -15) if cn.startswith('value_') else (-37, -5) if cn.startswith('badge_') else (-29, -13)
+            if comp(c, 'UnityEngine.UI.Text'): x1 = 145
+            cr['offsetmin'], cr['offsetmax'] = fmt(x0, y0), fmt(x1, y1)
+    for e in out:
+        if e['name'] == P2 + 'title_v2xzy2': rt(e)['offsetmin'], rt(e)['offsetmax'] = '58.67 -39', '866.67 -11'   # no subtitle: centre the title (19 pt needs > 22 px or Rust hides it)
+        for c in e['components']:
+            if 'color' not in c or c['type'] == 'RectTransform': continue
+            if c['type'] == 'UnityEngine.UI.Outline': c['color'] = '0 0 0 0.6'; continue
+            rgb, a = c['color'].rsplit(' ', 1); c['color'] = HUD_MAP.get(rgb, rgb) + ' ' + a
+            for k in ('normalColor', 'highlightedColor', 'pressedColor', 'selectedColor'):
+                if k in c: rgb, a = c[k].rsplit(' ', 1); c[k] = HUD_MAP.get(rgb, rgb) + ' ' + a
+    # right card 1 sits under the EDIT / LAYOUT / RULES / CITY tabs
+    for e in out:
+        if e['name'] == P2 + 'card_jxaadd': rt(e)['offsetmin'], rt(e)['offsetmax'] = '736 -393.33', '984 -140'
+    # map door card: one-line help, then three rows of 26 px (NEW is short, code-drawn PICK / ALL / DONE etc. fill the rest)
+    spots = {'doors_help_': ((10.67, -46), (237.33, -22)), 'add_door_': ((10.67, -76), (70, -50)), 'reload_files_': ((10.67, -108), (80, -82)), 'npc_homes_': ((84, -108), (150, -82))}
+    for e in out:
+        n = e['name'][len(P2):]
+        for k, ((a, b), (c, d)) in spots.items():
+            if n.startswith(k) and e['parent'] == P2 + 'card_7p8yld': rt(e)['offsetmin'], rt(e)['offsetmax'] = fmt(a, b), fmt(c, d)
+        if e['parent'] == P2 + 'card_7p8yld' or not n.startswith(tuple(spots)): continue
+        if comp(e, 'UnityEngine.UI.RawImage'): rt(e)['offsetmin'], rt(e)['offsetmax'] = '6 -20', '20 -6'   # button icons, centred in 26 px
+    # rounded buttons: two rounded-square caps + a plain middle under a see-through button (like AaBtn in 21_apsadmin.cs)
+    ACC, BG, TXT = '0.808 0.376 0.208 1', '0.18 0.169 0.157 1', '0.925 0.914 0.886 1'
+    res = []
+    for e in out:
+        n = e['name'][len(P2):]
+        if e['parent'] != P2 + 'frame' and n.startswith(('create_apartment_', 'add_door_', 'reload_files_', 'npc_homes_')) and e['name'].count('.') == 2 and comp(e, 'UnityEngine.UI.Button'):
+            col = ACC if n.startswith('create_') else BG
+            (x0, y0), (x1, y1) = xy(rt(e)['offsetmin']), xy(rt(e)['offsetmax']); h = y1 - y0
+            def piece(k, a, b, png):
+                c = {'type': 'UnityEngine.UI.RawImage', 'color': col}
+                if png: c['png'] = '__PNG_shape-5a5z5eit7lv4.png__'
+                res.append({'name': e['name'] + '_r' + k, 'parent': e['parent'], 'components': [c, {'type': 'RectTransform', 'anchormin': '0 1', 'anchormax': '0 1', 'offsetmin': fmt(a, y0), 'offsetmax': fmt(b, y1)}]})
+            piece('l', x0, x0 + h, True); piece('r', x1 - h, x1, True); piece('m', x0 + h / 2, x1 - h / 2, False)
+            b = comp(e, 'UnityEngine.UI.Button'); b['color'] = b['normalColor'] = b['selectedColor'] = '0 0 0 0'; b['highlightedColor'] = b['pressedColor'] = '1 1 1 0.06'   # see-through: the caps show
+        if n.startswith('add_door_') and e['name'].count('.') == 3:   # ADD DOOR goes neutral: light text and icon
+            for c in e['components']:
+                if 'color' in c and c['type'] != 'RectTransform': c['color'] = TXT
+        res.append(e)
+    return res
+
+CAP = '__PNG_shape-5a5z5eit7lv4.png__'   # 96 px rounded square (radius 16): two caps + a plain middle make any rounded button
+ROUND = ('aps_mine', 'aps_keys', 'aps_upgrade', 'aps_leave', 'aps_browse', 'aps_details', 'build_editor', 'build_confirm', 'build_done', 'build_upgrade', 'build_admin')
+def build_editor_layout(els, P2):
+    # bigger window (1160 x 640): the pieces, grid, floor tabs, LVL panel and status line are drawn by the plugin (FillBuildEditor);
+    # the export keeps the header, the cost box and the bottom buttons, moved to the right column
+    drop = ('palette_', 'tiers_', 'canvas_', 'status_strip_', 'tab_floor_', 'tab_roof_')
+    gone = set(); out = []
+    for e in els:
+        n = e['name'][len(P2):]
+        if e['parent'] in gone or n.startswith(drop): gone.add(e['name']); continue
+        out.append(e)
+    W, H = 1160, 640
+    for e in out:
+        n = e['name'][len(P2):]; r = rt(e)
+        if not r: continue
+        if e['name'] == P2 + 'frame': r['offsetmin'], r['offsetmax'] = fmt(-W / 2, -H / 2), fmt(W / 2, H / 2); continue
+        (x0, y0), (x1, y1) = xy(r['offsetmin']), xy(r['offsetmax'])
+        if n.startswith(('concrete_', 'header_')) and x1 >= 999: r['offsetmax'] = fmt(W, y1); r['offsetmin'] = fmt(x0, -H if n.startswith('concrete_') else y0)
+        elif n.startswith('close_'): r['offsetmin'], r['offsetmax'] = fmt(x0 + 160, y0), fmt(x1 + 160, y1)
+        elif n.startswith(('cost_summary_', 'rotate_', 'undo_', 'clear_', 'review_and_build_')) and e['parent'] == P2 + 'frame':
+            r['offsetmin'], r['offsetmax'] = fmt(x0 + 160, y0 - 67), fmt(x1 + 160, y1 - 67)
+    return out
+
+def bca_round(menu_id, els):
+    # BCA look for the APS / build windows: calm palette, no hazard stripes or header chips, readable titles, rounded buttons.
+    # The caps are named <menu>.rcapX_<id>: the same 6-letter id as their button, so View.Color / Hidden / Move reach them too.
+    P2 = els[0]['name'] + '.'; gone = set(); out = []
+    drop = ['hazard_stripe_', 'tag_']
+    if menu_id == 'aps_mine': drop += ['subtitle_', 'photo_strip_', 'photo_caption_']
+    for e in els:
+        n = e['name'][len(P2):]
+        if e['parent'] in gone or n.startswith(tuple(drop)): gone.add(e['name']); continue
+        out.append(e)
+    has_sub = any(e['name'][len(P2):].startswith('subtitle_') for e in out)
+    if menu_id == 'build_editor': out = build_editor_layout(out, P2)
+    if menu_id == 'aps_mine':   # tighter: 4 px between the six tiles and between the pay buttons, tiles a shade lighter than the window
+        tiles = sorted([e for e in out if e['name'][len(P2):].startswith('tile_') and e['parent'] == P2 + 'frame'], key=lambda e: (-xy(rt(e)['offsetmin'])[1], xy(rt(e)['offsetmin'])[0]))
+        h = (352 - 66.67 - 8) / 3
+        for i, e in enumerate(tiles):
+            c, r = i % 2, i // 2; y0 = 66.67 + r * (h + 4); x0, x1 = (400, 590) if c == 0 else (594, 784)
+            rt(e)['offsetmin'], rt(e)['offsetmax'] = fmt(x0, -(y0 + h)), fmt(x1, -y0)
+            b = comp(e, 'UnityEngine.UI.Button'); b['normalColor'] = '0.165 0.158 0.149 1'
+        pays = sorted([e for e in out if e['parent'] == P2 + 'card_7hl5bx' and comp(e, 'UnityEngine.UI.Button')], key=lambda e: xy(rt(e)['offsetmin'])[0])
+        w = (352 - 8) / 3
+        for i, e in enumerate(pays):
+            x0 = 10.67 + i * (w + 4); y0, y1 = xy(rt(e)['offsetmin'])[1], xy(rt(e)['offsetmax'])[1]
+            rt(e)['offsetmin'], rt(e)['offsetmax'] = fmt(x0, y0), fmt(x0 + w, y1)
+    res = []
+    for e in out:
+        n = e['name'][len(P2):]
+        for c in e['components']:
+            if c['type'] == 'RectTransform': continue
+            if c['type'] == 'UnityEngine.UI.Outline': c['color'] = '0 0 0 0.6'; continue
+            for k in ('color', 'normalColor', 'highlightedColor', 'pressedColor', 'selectedColor'):
+                if k in c and c[k].count(' ') == 3: rgb, a = c[k].rsplit(' ', 1); c[k] = HUD_MAP.get(rgb, rgb) + ' ' + a
+        t = comp(e, 'UnityEngine.UI.Text')
+        if n.startswith('title_') and 'header_' in e['parent'] and t and t.get('fontSize', 0) >= 16:
+            x0, x1 = xy(rt(e)['offsetmin'])[0], xy(rt(e)['offsetmax'])[0]
+            rt(e)['offsetmin'], rt(e)['offsetmax'] = (fmt(x0, -30), fmt(x1, -5)) if has_sub else (fmt(x0, -39), fmt(x1, -11))   # 19 pt needs > 22 px or Rust hides it
+        b = comp(e, 'UnityEngine.UI.Button'); r = rt(e)
+        if b and r and r.get('anchormin') == '0 1' and r.get('anchormax') == '0 1' and not n.startswith(('outside', 'cell_')) and b.get('normalColor', '').split(' ')[-1] not in ('0', '0.0'):
+            (x0, y0), (x1, y1) = xy(r['offsetmin']), xy(r['offsetmax']); h = y1 - y0; w = x1 - x0; col = b['normalColor']; bid = n.rsplit('_', 1)[-1]
+            q = [float(v) for v in col.split()]
+            if q[3] < 0.99:   # see-through colours would double where caps and middle overlap: pre-blend onto the card colour
+                bg = (0.122, 0.125, 0.129); col = fmt(*[q[i] * q[3] + bg[i] * (1 - q[3]) for i in range(3)]) + ' 1'
+            def cap(k, a, c2, png):
+                comps = [{'type': 'UnityEngine.UI.RawImage', 'color': col, 'png': CAP} if png else {'type': 'UnityEngine.UI.Image', 'color': col},
+                         {'type': 'RectTransform', 'anchormin': '0 1', 'anchormax': '0 1', 'offsetmin': fmt(a, y0), 'offsetmax': fmt(c2, y1)}]
+                res.append({'name': P2 + 'rcap' + k + '_' + bid, 'parent': e['parent'], 'components': comps})
+            hh = min(h, w)
+            cap('l', x0, x0 + hh, True)
+            if w > h: cap('r', x1 - hh, x1, True); cap('m', x0 + hh / 2, x1 - hh / 2, False)
+            b['color'] = b['normalColor'] = b['selectedColor'] = b['highlightedColor'] = b['pressedColor'] = '0 0 0 0'   # see-through: the caps carry the colour
+        res.append(e)
+    return res
+
 def apply(menu_id, els):
+    if menu_id == 'aps_admin': return aps_admin(els)
     if menu_id == 'prof_skills': return prof_skills(els)
     if menu_id == 'aps_rent': return aps_rent(els)
     if menu_id == 'hub_admin': return hub_admin(els)[0]
     if menu_id in HUDS: return hud(menu_id, els)
+    if menu_id in ROUND: return bca_round(menu_id, els)
     return els
