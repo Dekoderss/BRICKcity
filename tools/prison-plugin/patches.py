@@ -84,12 +84,12 @@ def hub_admin(els):
     for c in clone:
         stem = c['name'][len(P):].split('.')[0].rpartition('_')[0]
         t = comp(c, 'UnityEngine.UI.Text')
-        if t and c['name'].endswith('.txt'): t['text'] = 'SETTINGS'
+        if t and c['name'].endswith('.txt'): t['text'] = 'OPEN'
         elif t and stem in ('title', 'sub'): t['text'] = text[stem]
         elif t and stem == 'text': t['text'] = next(rows)
         elif t and stem not in ('status',): t['text'] = ''   # values: filled by FillHubAdmin
         b = comp(c, 'UnityEngine.UI.Button')
-        if b: b['command'] = 'bcp.c bcaset cat PIANOMAN'
+        if b: b['command'] = 'bcp.c pianoman'
     out.extend(clone)
     return out, ids
 

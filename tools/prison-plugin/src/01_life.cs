@@ -103,7 +103,7 @@
         {
             unloading = true;
             SaveAll();
-            NpcStop(); MarkersStop(); ApsStop(); PianoStop();
+            NpcStop(); MarkersStop(); ApsStop(); PianoStop(); PianoUiStop();
             foreach (var p in BasePlayer.activePlayerList) { CuiHelper.DestroyUi(p, "bcp.settings"); foreach (var id in menus.Keys) CuiHelper.DestroyUi(p, Prefix + "." + id); }
         }
         void OnServerSave() { SaveAll(); }

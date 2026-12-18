@@ -1,7 +1,7 @@
         // /pianotest [song]: a piano appears where the admin looks, a pianist walks up, sits down and plays the song's notes
         // on the real Rust piano while a boombox behind it streams the vocals; then the pianist walks off and both vanish.
         // Songs: tools/prison-plugin/songs/to_notes.py turns a piano recording into a note line (start:length:midi:velocity;...).
-        class PianoSong { public string Vocals = "", Notes = ""; public float Lead = 3f; }   // Lead = seconds of silence at the start of the vocals mp3
+        class PianoSong { public string Vocals = "", Notes = ""; public float Lead = 3f; public bool On = true; }   // Lead = seconds of silence at the start of the vocals mp3
         partial class Cfg
         {
             [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
@@ -17,17 +17,17 @@
         readonly List<List<BaseEntity>> pianoShows = new List<List<BaseEntity>>();
         void PianoStart()
         {
-            Route("pianotest", CmdPianoTest, true);
+            Route("pianotest", CmdPianoTest, true); PianoUiStart();
             PianoSong r; if (cfg.PianoSongs.TryGetValue("rollcall1", out r) && r.Vocals.EndsWith("/rollcall1-vocals.mp3")) { r.Vocals = r.Vocals.Replace("/rollcall1-vocals.mp3", "/rollcall1-vocals-pad3.mp3"); r.Lead = 3f; SaveConfig(); }   // first build's link had no silence
         }
         void PianoStop() { foreach (var show in pianoShows.ToList()) PianoEnd(show); }
         void PianoEnd(List<BaseEntity> show) { foreach (var e in show) if (e != null && !e.IsDestroyed) e.Kill(); show.Clear(); pianoShows.Remove(show); }
 
         // roll call: the pianist plays a random song in every muster zone (zones: /zadmin, Players, Roll call = muster)
-        void PianoRollCall()
+        void PianoRollCall(bool force = false)
         {
-            var songs = cfg.PianoSongs.Values.Where(x => x.Notes != "" || x.Vocals != "").ToList();
-            if (!cfg.PianoAtRollCall || songs.Count == 0) return;
+            var songs = cfg.PianoSongs.Values.Where(x => x.On && (x.Notes != "" || x.Vocals != "")).ToList();
+            if ((!cfg.PianoAtRollCall && !force) || songs.Count == 0) return;
             foreach (var z in zones.Where(z => ZoneReady(z) && RollRole(z) == "muster"))
             {
                 RaycastHit g; var at = z.Centre;
@@ -40,14 +40,7 @@
 
         void CmdPianoTest(BasePlayer p, string[] a)
         {
-            if (Arg(a, 0) == "copy")
-            {
-                cfg.PianoKit.Clear();
-                foreach (var c in new[] { "wear", "belt", "main" })
-                    foreach (var it in (c == "wear" ? p.inventory.containerWear : c == "belt" ? p.inventory.containerBelt : p.inventory.containerMain).itemList)
-                        cfg.PianoKit.Add(c + ":" + it.info.shortname + ":" + it.amount + ":" + it.skin);
-                SaveConfig(); Msg(p, "Piano Man now wears and carries your inventory (" + cfg.PianoKit.Count + " items). /pianotest clearkit goes back to the outfit list."); return;
-            }
+            if (Arg(a, 0) == "copy") { PianoCopyKit(p); Msg(p, "Piano Man now wears and carries your inventory (" + cfg.PianoKit.Count + " items). /pianotest clearkit goes back to the outfit list."); return; }
             if (Arg(a, 0) == "clearkit") { cfg.PianoKit.Clear(); SaveConfig(); Msg(p, "Piano Man uses the outfit list again."); return; }
             PianoSong song; var name = Arg(a, 0, cfg.PianoSongs.Keys.FirstOrDefault() ?? "");
             if (!cfg.PianoSongs.TryGetValue(name, out song)) { Msg(p, "PianoMan songs: " + string.Join(", ", cfg.PianoSongs.Keys.ToArray()) + ". Add them in /bca settings, PIANOMAN."); return; }
@@ -87,7 +80,7 @@
             if (Physics.Raycast(start + Vector3.up * 5f, Vector3.down, out g, 15f, GroundMask, QueryTriggerInteraction.Ignore)) start = g.point;
             var body = GameManager.server.CreateEntity("assets/prefabs/player/player.prefab", start, Quaternion.identity) as BasePlayer;
             if (body == null) { PianoEnd(show); return; }
-            body.userID = FakeId("pianist" + pianoShows.Count + UnityEngine.Random.Range(0, 99999)); body.UserIDString = body.userID.ToString(); body.displayName = "Pianist"; body.enableSaving = false;
+            body.userID = FakeId("pianist" + pianoShows.Count + UnityEngine.Random.Range(0, 99999)); body.UserIDString = body.userID.ToString(); body.displayName = cfg.PianoName; body.enableSaving = false;
             body.Spawn(); if (body.IsSleeping()) body.EndSleeping(); BasePlayer.bots.Remove(body); body.InitializeHealth(100f, 100f);
             show.Add(body);
             if (cfg.PianoKit.Count > 0)
