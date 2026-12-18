@@ -1,6 +1,8 @@
 # Builds BrickCityPrison.cs: hand-written backend (src/*.cs, class body fragments) + the 56 menus from the MENUEshop export.
 # usage: python3 gen.py <project.json> <export.json> <out.cs>
 import json, re, sys, glob, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import patches
 
 proj, exp, out = sys.argv[1], sys.argv[2], sys.argv[3]
 P = json.load(open(proj))
@@ -21,6 +23,7 @@ for d in E['defs']:
     for el in els:
         for c in el['components']:
             if 'command' in c: c['command'] = rewrite(c['command'])
+    els = patches.apply(d['id'], els)
     defs.append('            Def("%s", "%s", @"%s");' % (d['id'], d['layer'], cs(json.dumps(els, separators=(',', ':')))))
 
 # names: "menu|Name" -> ids sorted top-to-bottom, left-to-right (editor x/y are absolute)

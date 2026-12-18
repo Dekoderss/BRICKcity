@@ -30,6 +30,7 @@ heal.per.second|Heal per second (HP)|PLAYERS|int|0|0,1,2,5,10
 show.zone.name.on.hud|Show zone name on HUD|PLAYERS|bool|false
 max.stars.inside|Max stars allowed inside|PLAYERS|int|5|0,1,2,3,4,5
 gang.access|Gang access|PLAYERS|choice|any|any,lawful,crooked,staff
+rollcall|Roll call: muster or checked|PLAYERS|choice|off|off,muster,checked
 crafting|Crafting|PLAYERS|bool|true
 gathering|Gathering|PLAYERS|bool|true
 mount.vehicles|Mount vehicles|PLAYERS|bool|true
@@ -113,6 +114,7 @@ act.order.loitering|Loitering|ORDER|1|0|-1|off|no
 act.order.masked|Wearing a mask in public|ORDER|1|0|-2|off|no
 act.order.illegal_build|Building without a permit|ORDER|2|1|-10|off|no
 act.order.curfew|Out after curfew|ORDER|1|1|-3|on|no
+act.order.miss_roll_call|Missing roll call|ORDER|2|1|-10|on|no
 act.order.chop_park_tree|Chopping park trees|ORDER|1|0|-5|off|no
 act.law.resist_search|Resisting a search|LAW|2|2|-10|on|no
 act.law.flee_guard|Fleeing from guards|LAW|2|1|-10|on|no
@@ -161,7 +163,7 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
         static readonly Dictionary<string, ZonePreset> ZonePresets = new Dictionary<string, ZonePreset>
         {
             ["cell_block"] = new ZonePreset { Type = "building", Priority = 4, Rules = "pvp=false;weapons.drawn=false;explosives.in.hand=false;show.zone.name.on.hud=true;heal.per.second=1;build.who=admins;guards.search=true;guards.search.chance=35;guards.sight=30;guards.response.1=warn;guards.response.2=fine;guards.response.3=arrest;witness.civilians=true;wanted.decay=240;curfew=0-5;act.weapons.draw_firearm=on:2:1:-5;act.weapons.draw_melee=on:1:1:-2;act.violence.punch=on:1:1:-5;act.contraband.carry_lockpick=on:2:1:-5;act.order.loitering=off:1:0:-1;msg.enter=Cell Block: lights out at midnight. Guards are watching." },
-            ["yard"] = new ZonePreset { Type = "building", Priority = 3, Rules = "pvp=true;wanted.players.are.protected=false;weapons.drawn=true;explosives.in.hand=false;show.zone.name.on.hud=true;guards.sight=60;guards.fov=180;guards.response.1=ignore;guards.response.2=warn;guards.response.3=arrest;guards.shoot.at.stars=5;act.violence.punch=off:1:0:0;act.violence.melee_hit=on:1:1:-3;act.weapons.draw_melee=off:1:0:0;act.weapons.draw_firearm=on:2:1:-5;act.weapons.fire=on:3:2:-10;msg.enter=The Yard: fists are fine, guns are not." },
+            ["yard"] = new ZonePreset { Type = "building", Priority = 3, Rules = "rollcall=muster;pvp=true;wanted.players.are.protected=false;weapons.drawn=true;explosives.in.hand=false;show.zone.name.on.hud=true;guards.sight=60;guards.fov=180;guards.response.1=ignore;guards.response.2=warn;guards.response.3=arrest;guards.shoot.at.stars=5;act.violence.punch=off:1:0:0;act.violence.melee_hit=on:1:1:-3;act.weapons.draw_melee=off:1:0:0;act.weapons.draw_firearm=on:2:1:-5;act.weapons.fire=on:3:2:-10;msg.enter=The Yard: fists are fine, guns are not." },
             ["main_street_safe"] = new ZonePreset { Type = "city", Priority = 2, Rules = "pvp=false;any.damage.to.players=true;damage.to.sleepers=false;wanted.players.are.protected=false;criminals.unprotected.min=10;weapons.drawn=false;explosives.in.hand=false;build.who=admins;show.zone.name.on.hud=true;heal.per.second=0;teleports=true;guards.sight=40;guards.search.chance=20;act.order.nudity=on:1:0:-3;act.order.masked=on:1:0:-2;msg.enter=Main Street: safe zone. Keep weapons holstered." },
             ["workshop"] = new ZonePreset { Type = "building", Priority = 4, Rules = "pvp=false;weapons.drawn=true;explosives.in.hand=false;crafting=true;gathering=true;build.who=admins;show.zone.name.on.hud=true;guards.search.chance=10;act.weapons.draw_firearm=off:2:0:0;act.weapons.draw_melee=off:1:0:0;act.contraband.craft_explosive=on:3:2:-15;msg.enter=Workshop: work hours. Tools out, guns down." },
             ["airlock_checkpoint"] = new ZonePreset { Type = "airlock", Priority = 8, Rules = "guards.search=true;guards.search.chance=100;guards.sight=15;max.stars.inside=2;weapons.drawn=false;teleports=false;act.weapons.armed_enter=on:2:1:-5;act.trespass.airlock_loiter=on:1:0:-3;msg.enter=Checkpoint: papers ready." },

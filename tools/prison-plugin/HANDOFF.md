@@ -1,0 +1,126 @@
+# Brick City Prison: handoff for the next AI
+
+Read this whole file before changing anything. It explains how the plugin is built, the rules the owner cares about,
+what is unfinished, and how to turn a new idea from the owner into working code.
+
+## 1. What this is
+
+- **Brick's City** is a Rust game server (Oxide / Carbon plugins). The prison roleplay runs on ONE plugin:
+  `plugins/BrickCityPrison.cs` (about 3.6 MB). It contains the backend (jobs, cash, law, apartments, doors, NPCs,
+  quests, zones, Piano Man...) and all 56 menus.
+- Repo: `github.com/Dekoderss/BRICKcity`. Work branch so far: `claude/project-thread-mnugin` (PR 2, on top of PR 1).
+  `main` also hosts public files the plugin downloads: `images/` (menu pictures for ImageLibrary) and `audio/`
+  (Piano Man vocals). Those raw URLs must stay public.
+- The owner tests on their own server and sends screenshots. Nothing can be run in game from a cloud session.
+
+## 2. NEVER hand-edit plugins/BrickCityPrison.cs
+
+It is generated. The sources are:
+
+| Path | What |
+|---|---|
+| `tools/prison-plugin/src/*.cs` | Hand-written backend, one file per module (class-body fragments, concatenated in name order). |
+| `tools/prison-plugin/template.cs` | The plugin shell (usings, class header). The sources and menus get pasted into it. |
+| `tools/prison-plugin/export.json` | The 56 menus exported from the owner's menu editor (MENUEshop). Don't edit by hand. |
+| `tools/prison-plugin/patches.py` | Changes made on top of the exported menus at build time (restyles, removed parts, extra parts). |
+| `tools/prison-plugin/gen.py` | Builds the plugin: src + menus (after patches) -> `plugins/BrickCityPrison.cs`. |
+| `PROJECTSV2/MENUEshopV22/projects/Brick City Prison/project.json` | The editor project (gen.py reads part names from it). |
+
+Build:
+
+```bash
+cd tools/prison-plugin
+python3 gen.py "../../PROJECTSV2/MENUEshopV22/projects/Brick City Prison/project.json" export.json ../../plugins/BrickCityPrison.cs
+```
+
+Check (syntax only; there are no Unity DLLs in the cloud, so a real compile can't run). Use a small Roslyn console
+app (`Microsoft.CodeAnalysis.CSharp`, `CSharpSyntaxTree.ParseText`, print the error diagnostics) with dotnet-sdk-8.0
+(`apt-get update && apt-get install -y dotnet-sdk-8.0`). Zero syntax errors is the bar, then review the types by hand.
+To check a Rust API, decompile `Assembly-CSharp.dll` from the Oxide.Rust release zip on GitHub
+(`releases/latest/download/Oxide.Rust.zip`) with `ilspycmd` 8.2 (`DOTNET_ROLL_FORWARD=Major ilspycmd -t CodeLock ...`).
+Look up hook names and their argument order there (`Interface.CallHook("...")`). Never guess them.
+
+Deliver: commit with a plain message, push the branch, and give the owner `plugins/BrickCityPrison.cs`. Say clearly
+what was NOT tested in game.
+
+## 3. How the code works
+
+- **Menus from the editor** (`00_engine.cs`). Every exported menu has a filler: `Fill("menu_id", (p, v) => ...)`.
+  The filler sets parts by their 6-letter editor id, the suffix of the part name (`rules_s1omvr` -> `"s1omvr"`):
+  `v.Text(id, ..)`, `v.TextColor`, `v.Color`, `v.Hidden(id)`, `v.Move(id, dx, dy)`, `v.Bar(id, 0..1)`,
+  `v.Command(id, "bcp.c ...")`, `v.Input`. Use `Open(p, id)`, `Close`, `Refresh(p, id)`, `Popup(p, id, seconds)`
+  and `CloseTop(p)` to show and hide them.
+- **Menus built in code** (newer windows: `/bca settings`, `/pianoman`, `/doors`, `/mydoors`). They use the helpers in
+  `15_settings.cs` and `72_pianoui.cs`: `E(name, parent, comps)`, `Img(color)`, `Tx(text, size, color, align, font)`,
+  `Rt(left, top, right, bottom)` (top-left pixel offsets), `Button(...)`, `PmScroll`, `PmToggle`, `PmCardBg`. Copy
+  the pattern of `DoorsDraw` (22_doors.cs) for a new window.
+- **Commands**: chat `/word` and console `bcp.c word args` both go to `Route("word", handler, adminOnly)`. Buttons send
+  `bcp.c word ...`, and an input field adds the typed text as extra args.
+- **Data**: `Load<T>("name")` / `Save("name", obj)` write JSON under `oxide/data/BrickCityPrison/`. Settings live in
+  `cfg` (class `Cfg`, a partial class spread over the modules). Every cfg field shows up in `/bca settings` on its own;
+  add a line to `SetText` in `15_settings.cs` to give it a category, label and hint.
+- **Players**: `D(p)` = the saved record (`Cash`, `Rep`, `Level`, `Stars`, `Job`...). Use `TakeCash` / `GiveCash` for
+  money, `ReportCrime(p, "act.xxx")` for crimes (keys are listed in `40_zones.cs`), and `Msg(p, text)` for chat.
+- **Hooks**: Rust hooks shared by several modules go through `90_hooks.cs` (one handler that calls each module).
+  Before adding a hook, grep all of `src/` for it: a second method with the same hook name won't compile.
+- **Timers**: `Tick60` (01_life.cs) runs every minute. Add module ticks there.
+
+## 4. The owner's rules (important)
+
+- **Style**: one calm palette that feels native to Rust, with depth. Use the `/bca` colours (`Pm*` constants in
+  72_pianoui.cs; `ACCENT`, `GOOD`, `RED`, `TEXT`, `DIM`, `PANEL`, `CARD`, `GOLD` in patches.py): warm near-black
+  panels, burnt orange accent `0.808 0.376 0.208`, brass for money, olive for good, muted red. No random
+  bright green, orange or red. No white glow outlines. No hard square shadow corners on rounded panels (use a darker
+  copy of the same rounded shape underneath, as `hud()` in patches.py does). Accent bars sit inset, never on the
+  rounded edge. Close buttons say BACK, not X.
+- **Admin first**: every setting must be editable in game from `/bca` (no config-file editing), in clickable,
+  scrollable menus.
+- The owner writes quick, informal messages. Read for intent, pick the most likely meaning, say which one you picked.
+  When they send a screenshot with blue scribbles, each scribble marks something to fix or remove.
+- They like: short replies, a list of what changed, and what to check in game.
+
+## 5. Unfinished work and open guesses (do these first)
+
+1. **Old APS designer not ported.** The old plugin `BrickCityAPS.cs` (8000 lines; the owner has it and attached it
+   before) has a free-build apartment designer: squares AND triangles, an ENTRANCE tool that places the airlock,
+   templates, and a picture of the layout. The current designer is the grid build editor in `25_build.cs` (squares
+   only, 10x8 grid). The owner asked to "reuse the same logic for apartment building and designing as the old plugin".
+   Ask them whether the whole designer is wanted or only triangles, then port it into 25_build.cs.
+2. **Nothing below is tested in game yet.** Ask the owner for screenshots or console errors after each load:
+   - APS doors rework (22_doors.cs): city code lock on every city door, `CanUseLockedEntity` gating, `/aps select`
+     with E, the DOORS window, business rent, `/mydoors`.
+   - MOVE LOCK: which way the lock faces on the back side of a door is a guess
+     (`Quaternion.Euler(0,180,0)` in `LockSpot` / `PlaceTick`). If it ends up backwards, swap the axis.
+   - Apartments moved to the NW/NE/SE map corners: `Origin()` in 20_aps.cs. Old apartments (`Apt.SkyV < 2`) are moved
+     by `SkyMove` on load. Check this on the first restart.
+   - Airlock + dark wall behind the gate (`ShellParts` in 20_aps.cs).
+   - HUD restyle (`hud()` in patches.py) and rent window cleanup.
+3. **A "\n" showed up as literal text** in a menu. Its cause was never found: the engine writes real JSON `\n`, which
+   should work. The rent rules text was changed to avoid it. If it shows up again, check how CUI text with newlines
+   reaches the client.
+4. **AddUI crash** (`RPC Error in AddUI: Object reference`) after the Piano Man window. The guessed fix (no skin id
+   on item icons) is unconfirmed.
+5. **Piano Man instruments** (70_piano.cs, 72_pianoui.cs): each profile has `Instrument` (item shortname, default
+   `piano`), each song has `Instrument` too, and a pianist only plays songs for his own instrument. Placed instruments
+   (ItemModDeployable with StaticInstrument) are spawned and he sits at them; held ones (InstrumentTool) go into his
+   belt and he plays standing. The held path on an NPC is untested in game.
+6. `tools/prison-plugin/export.json` hard-codes the old fade-in fix. A new export from MENUEshop must keep `fadeIn`
+   only on each menu's first element, or menus open black.
+
+## 6. How to add a new idea from the owner
+
+1. Restate the idea in one line and choose the module (`src/NN_name.cs`). If it's new, add a file with the next free
+   number and a 3-line header comment saying what it does and which menus it owns.
+2. Reuse what exists: helpers in 00_engine/01_life/10_core, the View filler for exported menus, the code-drawn window
+   pattern for new windows, `Route` for commands, `cfg` + `SetText` for settings.
+3. If a menu from the editor needs a different look or a removed part, change it in `patches.py`
+   (an `apply()` branch for that menu id), not in export.json.
+4. Look up every Rust API and hook in the decompiled server code (section 2).
+5. Build, run the syntax check, commit, push, deliver the .cs. Tell the owner what to test.
+6. Save lasting facts (decisions, where things live) where the next AI will find them, e.g. in this file.
+
+## 7. Where things are on the owner's PC (for reference)
+
+- Menu editor and projects: `M:\projectV3\PROJECTSV2\MENUEshopV22` (MENUEshop.exe, projects\Brick City Prison).
+- Old plugins to borrow logic from: BrickCityAPS, Limits, Link, NPC, PROF, Props, Quests, Zones (.cs). The owner
+  can send them again.

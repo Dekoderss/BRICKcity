@@ -5,6 +5,10 @@
             public int Id; public float X, Y, Z, EX, EY, EZ; public string Label = "", Block = "", Type = "apartment", Desc = "";
             public int Rent; public bool Enabled = true, NpcHome, Auto; public int Apt, Renters;
             public List<ulong> Wait = new List<ulong>(); public ulong ReservedFor; public long ReservedUntil;
+            // 22_doors.cs: category, rule overrides, business renter
+            public string Cat = "apartment", OwnerName = "", ShopName = ""; public Dictionary<string, string> R = new Dictionary<string, string>();
+            public ulong Owner; public long PaidUntil, Overdue, Since; public List<ulong> Keys = new List<ulong>(); public bool ShopOpen; public List<string> Log = new List<string>();
+            public float LX, LY, LZ; public bool LSet, LFlip;   // code lock spot, local to the door's lock bone (MOVE LOCK)
             [JsonIgnore] public Vector3 Pos { get { return new Vector3(X, Y, Z); } }
             [JsonIgnore] public Vector3 Exit { get { return EX == 0 && EZ == 0 ? new Vector3(X, Y, Z) : new Vector3(EX, EY, EZ); } }
         }
@@ -16,7 +20,7 @@
             public Dictionary<ulong, long> Keys = new Dictionary<ulong, long>(); public Dictionary<ulong, long> KeysTaken = new Dictionary<ulong, long>();
             public List<string> Log = new List<string>(); public Dictionary<string, ulong> Shell = new Dictionary<string, ulong>();
             public uint BuildingId; public ulong Gate; public List<ulong> ExitGates = new List<ulong>(); public List<BPiece> Pieces = new List<BPiece>();
-            public List<ulong> Extras = new List<ulong>();
+            public List<ulong> Extras = new List<ulong>(); public int SkyV;   // SkyV 2 = built in the new corners
         }
         class Locker { public ulong Owner; public long Until; public string From = ""; public List<string> Items = new List<string>(); }
         class ApsFile { public int NextDoor = 1, NextApt = 1; public Dictionary<int, AptDoor> Doors = new Dictionary<int, AptDoor>(); public Dictionary<int, Apt> Apts = new Dictionary<int, Apt>(); public List<Locker> Lockers = new List<Locker>(); public string TakenDay = ""; public long TakenToday; }
@@ -73,9 +77,9 @@
         void ApsInit()
         {
             apsData = Load<ApsFile>("apartments");
-            Route("aps", CmdAps);
-            Route("myapt", (p, a) => { if (AptOf(p.userID) == null) { Msg(p, "You have no apartment yet. Here are the free ones."); Open(p, "aps_browse"); } else Open(p, "aps_mine"); });
-            Route("apsadmin", (p, a) => Open(p, "aps_admin"), true);
+            Route("aps", CmdAps); DoorsInit();
+            Route("myapt", (p, a) => MyDoorsDraw(p, 0));
+            Route("apsadmin", (p, a) => DoorsDraw(p), true);
             Route("rentprompt", (p, a) => Popup(p, "aps_prompt", 5f), true);   // admin preview of the popup
             Route("rentdue", (p, a) => Popup(p, "aps_evict_warning", 10f), true);   // admin preview of the popup
             Fill("aps_prompt", FillApsPrompt); Fill("aps_rent", FillApsRent); Fill("aps_browse", FillApsBrowse); Fill("aps_details", FillApsDetails);
@@ -118,6 +122,7 @@
                 if (a.Gate != 0) gateByNet[a.Gate] = a.Id;
                 foreach (var g in a.ExitGates) gateByNet[g] = a.Id;
                 foreach (var n in a.Shell.Values) protectedNet.Add(n);
+                if (a.SkyV < 2) { if (a.Shell.Count > 0) SkyMove(a); else a.SkyV = 2; }
                 bool missing = a.Shell.Count == 0 || a.Shell.Values.Any(n => BaseNetworkable.serverEntities.Find(new NetworkableId(n)) == null);
                 if (missing) BuildShell(a, null);
                 AutoZonesFor(a);
@@ -131,7 +136,7 @@
             var list = new List<global::Door>();
             Vis.Entities(d.Pos, 1.5f, list);
             var e = list.Where(x => x != null && !x.IsDestroyed).OrderBy(x => (x.transform.position - d.Pos).sqrMagnitude).FirstOrDefault();
-            if (e != null && e.net != null) { doorByNet[e.net.ID.Value] = d.Id; protectedNet.Add(e.net.ID.Value); }
+            if (e != null && e.net != null) { doorByNet[e.net.ID.Value] = d.Id; protectedNet.Add(e.net.ID.Value); doorEnt[d.Id] = e; DoorApply(d); }
         }
 
         // ---------- the sky room
@@ -143,11 +148,38 @@
                      PWindow = "assets/prefabs/building core/wall.window/wall.window.prefab", PStairs = "assets/prefabs/building core/stairs.u/block.stair.ushape.prefab";
         static string DoorPrefab(string tier) { return tier == "hqm" ? "assets/prefabs/building/door.hinged/door.hinged.toptier.prefab" : tier == "metal" ? "assets/prefabs/building/door.hinged/door.hinged.metal.prefab" : "assets/prefabs/building/door.hinged/door.hinged.wood.prefab"; }
 
+        // past the map edge, off the north-west, north-east and south-east corners in turn (the south-west one is left alone):
+        // each corner fills a grid 6 wide that grows outwards, so nobody on the map stands under an apartment
         Vector3 Origin(Apt a)
+        {
+            float half = TerrainMeta.Size.x > 0 ? TerrainMeta.Size.x / 2f : 2000f, s = cfg.SkySlot;
+            int corner = a.Slot % 3, j = a.Slot / 3, col = j % 6, row = j / 6;
+            float sx = corner == 0 ? -1f : 1f, sz = corner == 2 ? -1f : 1f;
+            float x = sx > 0 ? half + 150f + col * s : -half - 150f - (col + 1) * s;
+            float z = sz > 0 ? half + 150f + row * s : -half - 150f - (row + 1) * s;
+            return new Vector3(x, cfg.SkyHeight, z);
+        }
+        Vector3 OldOrigin(Apt a)   // before 2026-12-18: one row along the south edge from the west
         {
             float half = TerrainMeta.Size.x > 0 ? TerrainMeta.Size.x / 2f : 2000f;
             int perRow = Math.Max(1, (int)((half * 2f - 200f) / cfg.SkySlot));
             return new Vector3(-half + 100f + (a.Slot % perRow) * cfg.SkySlot, cfg.SkyHeight, -half - 150f - (a.Slot / perRow) * cfg.SkySlot);
+        }
+        // an apartment built at the old spot moves (shell, pieces, furniture) to its corner spot
+        void SkyMove(Apt a)
+        {
+            var from = OldOrigin(a); var delta = Origin(a) - from; float w = SizeW(a.Size) * 3f, hgt = SizeFloors(a.Size) * 3f;
+            var list = new List<BaseEntity>(); Vis.Entities(from + new Vector3(w / 2f, hgt / 2f, w / 2f), w * 0.75f + hgt, list);
+            var ids = new HashSet<ulong>(a.Shell.Values.Concat(a.Pieces.SelectMany(x => new[] { x.Net, x.Net2 })));
+            foreach (var n in ids) { var e = BaseNetworkable.serverEntities.Find(new NetworkableId(n)) as BaseEntity; if (e != null) list.Add(e); }
+            foreach (var e in list.Distinct())
+            {
+                if (e == null || e.IsDestroyed || e is BasePlayer || e.HasParent()) continue;
+                var q = e.transform.position - from;
+                if (q.x < -3f || q.z < -3f || q.x > w + 3f || q.z > w + 3f || q.y < -3f || q.y > hgt + 6f) continue;
+                e.transform.position += delta; e.UpdateNetworkGroup(); e.SendNetworkUpdateImmediate();
+            }
+            a.SkyV = 2;
         }
         int FreeSlot() { var used = new HashSet<int>(apsData.Apts.Values.Select(x => x.Slot)); int s = 0; while (used.Contains(s)) s++; return s; }
         Vector3 InsideSpot(Apt a) { var w = SizeW(a.Size); return Origin(a) + new Vector3((w / 2) * 3f + 1.5f, 0.3f, 2.2f); }
@@ -184,8 +216,24 @@
                     parts.Add(new ShellPart { Key = "we" + i + "_" + s, Prefab = PWall, Tier = wg, Pos = o + new Vector3(n * 3f, y, i * 3f + 1.5f), Yaw = 0f });
                     if (gate) parts.Add(new ShellPart { Key = "gate", Prefab = PGate, Pos = o + new Vector3(i * 3f + 1.5f, y, 0f), Yaw = 90f, Block = false });
                     if (exit) parts.Add(new ShellPart { Key = "exit" + i, Prefab = PGate, Pos = o + new Vector3(i * 3f + 1.5f, y, n * 3f), Yaw = 270f, Block = false });
+                    // behind the bars of a gate: a dark metal wall 0.22 m out, so you see a wall instead of the sky
+                    if (gate) parts.Add(new ShellPart { Key = "dark", Prefab = PWall, Tier = "metal", Pos = o + new Vector3(i * 3f + 1.5f, y, -0.22f), Yaw = 90f });
+                    if (exit) parts.Add(new ShellPart { Key = "dark" + i, Prefab = PWall, Tier = "metal", Pos = o + new Vector3(i * 3f + 1.5f, y, n * 3f + 0.22f), Yaw = 270f });
                 }
+            // the airlock (like the old APS): the square inside the gate gets walls on both sides and a second cell door
+            // on its far side, open to everyone, so whoever comes in stands in a closed box first
+            parts.Add(new ShellPart { Key = "air_w", Prefab = PWall, Tier = "metal", Pos = o + new Vector3(gateX * 3f, 0f, 1.5f), Yaw = 180f });
+            parts.Add(new ShellPart { Key = "air_e", Prefab = PWall, Tier = "metal", Pos = o + new Vector3(gateX * 3f + 3f, 0f, 1.5f), Yaw = 0f });
+            parts.Add(new ShellPart { Key = "air_f", Prefab = PFrame, Tier = "metal", Pos = o + new Vector3(gateX * 3f + 1.5f, 0f, 3f), Yaw = 270f });
+            parts.Add(new ShellPart { Key = "air_door", Prefab = PGate, Pos = o + new Vector3(gateX * 3f + 1.5f, 0f, 3f), Yaw = 270f, Block = false });
             return parts;
+        }
+        // nothing may be placed in the airlock (so no trap waits at the door)
+        bool InAirlock(Vector3 pos)
+        {
+            var a = AptAt(pos); if (a == null) return false;
+            var q = pos - Origin(a); float gx = SizeW(a.Size) / 2 * 3f;
+            return q.y < 3f && q.x > gx - 0.2f && q.x < gx + 3.2f && q.z < 3.2f;
         }
 
         readonly Dictionary<int, Coroutine> buildRoutines = new Dictionary<int, Coroutine>();
@@ -289,8 +337,10 @@
                 return;
             }
             if (!doorByNet.TryGetValue(net, out doorId)) return;
-            door.SetOpen(false);
             AptDoor d; if (!apsData.Doors.TryGetValue(doorId, out d)) return;
+            if (d.Cat != "apartment") { DoorOpenedOther(p, door, d); return; }
+            door.SetOpen(false);
+            if (RB(d, "combat") && InCombat(p) && !IsAdmin(p)) { Msg(p, "You're in a fight. Not now."); return; }
             if (!d.Enabled || d.NpcHome) { Msg(p, d.NpcHome ? "Somebody lives here. No answer." : "This door is closed for now."); return; }
             var apt = AptOfDoor(d);
             if (apt == null) { AV(p).Door = d.Id; Open(p, "aps_rent"); return; }
@@ -319,7 +369,7 @@
         {
             int shown; promptDoor.TryGetValue(p.userID, out shown);
             AptDoor near = null; var pos = p.transform.position;
-            foreach (var d in apsData.Doors.Values) if (d.Enabled && !d.NpcHome && (d.Pos - pos).sqrMagnitude < 16f) { near = d; break; }
+            foreach (var d in apsData.Doors.Values) if (d.Cat == "apartment" && d.Enabled && !d.NpcHome && (d.Pos - pos).sqrMagnitude < 16f) { near = d; break; }
             AptDoor look = null;
             if (near != null && !AnyMenu(p))
             {
@@ -347,6 +397,7 @@
         }
         void ApsTick60()
         {
+            BizTick60();
             var now = Now();
             foreach (var a in apsData.Apts.Values.ToList())
             {
@@ -402,6 +453,7 @@
                 case "rent": Rent(p, ArgInt(a, 1, v.Door)); return;
                 case "waitlist":
                     if (!apsData.Doors.TryGetValue(ArgInt(a, 1), out d)) return;
+                    if (!RB(d, "waitlist") && !d.Wait.Contains(p.userID)) { Msg(p, d.Label + " has no waitlist."); return; }
                     if (d.Wait.Contains(p.userID)) { d.Wait.Remove(p.userID); Msg(p, "Left the waitlist for " + d.Label + "."); }
                     else if (d.Wait.Count >= 5) Msg(p, "The waitlist for " + d.Label + " is full (5).");
                     else { d.Wait.Add(p.userID); Msg(p, "You're #" + d.Wait.Count + " in line for " + d.Label + ". We'll tell you when it frees up."); }
@@ -424,7 +476,9 @@
                     foreach (var l in mine) { foreach (var s in l.Items) { var x = s.Split(':'); ulong sk; ulong.TryParse(x.Length > 2 ? x[2] : "0", out sk); Give(p, x[0], int.Parse(x[1]), sk); } apsData.Lockers.Remove(l); }
                     Msg(p, "You collected your things from the storage locker."); return;
                 }
-                case "admin": ApsAdmin(p, a.Skip(1).ToArray()); return;
+                case "admin": if (!IsAdmin(p)) return; if (a.Length > 1) ApsAdmin(p, a.Skip(1).ToArray()); else DoorsDraw(p); return;
+                case "select": if (IsAdmin(p)) CmdDoorSelect(p, a.Skip(1).ToArray()); return;
+                case "doors": if (IsAdmin(p)) DoorsDraw(p); return;
             }
             // everything below needs an apartment
             if (me == null) { Msg(p, "You have no apartment yet. Here are the free ones."); AV(p).Page = 0; Open(p, "aps_browse"); return; }
@@ -452,6 +506,7 @@
                 }
                 case "pin":
                 {
+                    if (!RB(DoorOf(me), "pin")) { Msg(p, "This building doesn't allow ally PINs."); return; }
                     me.Pin = UnityEngine.Random.Range(1000, 9999).ToString(); pinGuests.Remove(me.Id);
                     AptLog(me, "New ally PIN set"); Msg(p, "Ally PIN: <color=#f5c518>" + me.Pin + "</color>. Friends use /aps knock " + me.Door + " " + me.Pin + " at your door. Old PIN guests lost access."); return;
                 }
@@ -460,7 +515,7 @@
                     {
                         var t = FindOnline(Rest(a, 2));
                         if (t == null || t == p) { Msg(p, "Type an online player's name in the box, then press Enter or GIVE KEY."); return; }
-                        if (me.Keys.Count >= cfg.KeysMax) { Msg(p, "At most " + cfg.KeysMax + " keys."); return; }
+                        if (me.Keys.Count >= RI(DoorOf(me), "keys")) { Msg(p, "At most " + RI(DoorOf(me), "keys") + " keys here."); return; }
                         me.Keys[t.userID] = Now(); me.KeysTaken.Remove(t.userID); AptLog(me, "Key given to " + t.displayName);
                         Msg(p, t.displayName + " has a key now."); Msg(t, p.displayName + " gave you a key to " + DoorOf(me).Label + ".");
                     }
@@ -468,13 +523,14 @@
                     {
                         ulong id; if (!ulong.TryParse(Arg(a, 2), out id)) return;
                         if (me.Keys.Remove(id)) { me.KeysTaken[id] = Now(); AptLog(me, "Key taken from " + NameOf(id)); Msg(p, "Took the key from " + NameOf(id) + ". The lock is changed."); }
-                        else if (me.KeysTaken.ContainsKey(id) && me.Keys.Count < cfg.KeysMax) { me.KeysTaken.Remove(id); me.Keys[id] = Now(); AptLog(me, "Key given to " + NameOf(id)); }
+                        else if (me.KeysTaken.ContainsKey(id) && me.Keys.Count < RI(DoorOf(me), "keys")) { me.KeysTaken.Remove(id); me.Keys[id] = Now(); AptLog(me, "Key given to " + NameOf(id)); }
                     }
                     Refresh(p, "aps_keys"); return;
-                case "party": me.Party = !me.Party; Msg(p, me.Party ? "Team members can walk in." : "Team members need a key now."); Refresh(p, "aps_keys"); return;
+                case "party": if (!RB(DoorOf(me), "party")) { Msg(p, "This building needs keys for everyone."); return; } me.Party = !me.Party; Msg(p, me.Party ? "Team members can walk in." : "Team members need a key now."); Refresh(p, "aps_keys"); return;
                 case "upgrade":
                 {
                     var to = Arg(a, 1); if (!SizeOrder.Contains(to) || to == me.Size) return;
+                    if (!RB(DoorOf(me), "upgrades")) { Msg(p, "This building doesn't allow layout changes."); return; }
                     var door = DoorOf(me);
                     if (to == "large" && door.Type != "vip" && !IsVip(p)) { Msg(p, "The penthouse layout is for VIP doors or VIP players."); return; }
                     var old = me.Size; me.Size = to;
@@ -486,12 +542,14 @@
                     Refresh(p, "aps_upgrade"); return;
                 }
                 case "exit":
+                    if (!RB(DoorOf(me), "exits")) { Msg(p, "This building doesn't allow emergency exits."); return; }
                     if (me.Exits >= cfg.MaxExits) { Msg(p, "You already have " + me.Exits + " emergency exits."); return; }
                     me.Exits++; BuildShell(me, null); AptLog(me, "Emergency exit added");
                     Msg(p, "Emergency exit added on the back wall. Rent +" + Money(IsVip(p) ? 0 : cfg.ExitRentPerDay) + "/day."); Refresh(p, "aps_upgrade"); return;
                 case "furnish":
                 {
                     if (me.Furnished) { Msg(p, "Already furnished."); return; }
+                    if (!RB(DoorOf(me), "furnish")) { Msg(p, "No furnishing service in this building."); return; }
                     if (!TakeCash(p, cfg.FurnishPrice, "furnish")) { Msg(p, "Furnishing costs " + Money(cfg.FurnishPrice) + "."); return; }
                     me.Furnished = true; var o = Origin(me); int n = SizeW(me.Size);
                     var stuff = new[] { new KeyValuePair<string, Vector3>("bed", new Vector3(1.5f, 0.1f, n * 3f - 1.5f)), new KeyValuePair<string, Vector3>("box.wooden.large", new Vector3(n * 3f - 1f, 0.1f, n * 3f - 1f)),
@@ -530,7 +588,8 @@
             if (d.Apt != 0) { Msg(p, d.Label + " is already rented."); return; }
             if (AptOf(p.userID) != null) { Msg(p, "You already rent a place. Give it back first."); Open(p, "aps_mine"); return; }
             if (d.ReservedFor != 0 && d.ReservedFor != p.userID && d.ReservedUntil > Now()) { Msg(p, d.Label + " is held for someone on the waitlist for " + Dur(d.ReservedUntil - Now()) + "."); return; }
-            if (d.Type == "vip" && !IsVip(p)) { Msg(p, "VIP doors need VIP."); return; }
+            if (d.Cat != "apartment") { Msg(p, "That door isn't an apartment."); return; }
+            if ((d.Type == "vip" || RB(d, "vip")) && !IsVip(p)) { Msg(p, "VIP doors need VIP."); return; }
             if (IsJailed(p.userID)) { Msg(p, "Not from a jail cell."); return; }
             var a = new Apt { Id = apsData.NextApt, Door = d.Id, Owner = p.userID, OwnerName = p.displayName, Size = DefaultSize(d.Type), Since = Now(), Slot = FreeSlot() };
             int rent = RentFor(a, p); long total = (long)rent * v.Days + rent;
@@ -566,21 +625,22 @@
             if (d == null) { v.Text("m0wmba", "NO APARTMENTS YET").Text("smd2rn", "An admin has to mark doors first").Hidden("7m88fg"); return; }
             var size = DefaultSize(d.Type); var tmp = new Apt { Door = d.Id, Size = size, Owner = p.userID }; int rent = RentFor(tmp, p);
             long total = (long)rent * s.Days + rent; bool can = D(p).Cash >= total && d.Apt == 0;
-            v.Text("m0wmba", "RENT " + Up(d.Label)).Text("smd2rn", d.Block + "  -  door #" + d.Id).Text("pgpxcc", Status(d));
-            v.Text("xshnqb", TypeName(d.Type) + ", " + SizeFloors(size) + " floor" + (SizeFloors(size) > 1 ? "s" : "")).Text("geauoc", SizeW(size) + "x" + SizeW(size) + " squares  -  free build inside");
+            v.Text("m0wmba", "RENT " + Up(d.Label)).Hidden("smd2rn").Hidden("rekblu").Hidden("n4m2d3").Hidden("l9bv74");
+            foreach (var id in new[] { "xshnqb", "geauoc", "ltkxqc", "aykbh0" }) v.Move(id, -58);   // no picture: text moves left
+            v.Text("xshnqb", TypeName(d.Type) + ", " + SizeFloors(size) + " floor" + (SizeFloors(size) > 1 ? "s" : "")).Text("geauoc", SizeW(size) + "x" + SizeW(size) + " squares");
             v.Text("ltkxqc", Money(rent));
             var tabs = new[] { "4ymosy", "ph0g4i", "3sls6t" }; var days = new[] { 1, 3, 7 };
             for (int i = 0; i < 3; i++) v.Command(tabs[i], "bcp.c aps rentdays " + d.Id + " " + days[i]).Color(tabs[i], Tab(s.Days == days[i])).TextColor(tabs[i], s.Days == days[i] ? CTextDark : "0.627 0.62 0.588 1");
             v.Text("ypoy6j", "RENT  " + s.Days + " X " + Money(rent)).Text("2r65yl", Money((long)rent * s.Days)).Text("7kt3tu", Money(rent)).Text("3y6gum", Money(total));
-            v.Text("s1omvr", "1. Rent is paid per day, up to " + cfg.MaxDaysAhead + " days ahead.\n2. Run out and you have " + cfg.GraceHours + " h to pay before eviction.\n3. Evicted? Your things wait in a locker for " + cfg.LockerDays + " days.\n4. The deposit comes back when you give the keys back on time.");
+            v.Text("s1omvr", "1. Rent is paid per day, up to " + cfg.MaxDaysAhead + " days ahead.   2. Run out and you have " + cfg.GraceHours + " h to pay before eviction.   3. Evicted? Your things wait in a locker for " + cfg.LockerDays + " days.   4. The deposit comes back when you give the keys back on time.");
             v.Command("7m88fg", "bcp.c aps rent " + d.Id);
             if (!can) v.Text("7m88fg", d.Apt != 0 ? "            TAKEN" : "            NOT ENOUGH CASH").Color("7m88fg", "0.35 0.2 0.2 1");
-            v.Text("kswuab", "Your money: " + Money(D(p).Cash)).TextColor("kswuab", can ? CWhite : CRed);
+            v.Text("kswuab", "YOUR MONEY   <color=#d9b461>" + Money(D(p).Cash) + "</color>").TextColor("kswuab", can ? CWhite : CRed);
         }
 
         List<AptDoor> BrowseList(BasePlayer p)
         {
-            var s = AV(p); var q = apsData.Doors.Values.Where(d => d.Enabled && !d.NpcHome);
+            var s = AV(p); var q = apsData.Doors.Values.Where(d => d.Cat == "apartment" && d.Enabled && !d.NpcHome);
             if (s.Filter == "cells") q = q.Where(d => d.Type == "cell"); else if (s.Filter == "apartments") q = q.Where(d => d.Type == "apartment");
             else if (s.Filter == "vip") q = q.Where(d => d.Type == "vip"); else if (s.Filter == "free") q = q.Where(d => d.Apt == 0);
             else if (s.Filter.StartsWith("block:")) q = q.Where(d => d.Block.Equals(s.Filter.Substring(6), StringComparison.OrdinalIgnoreCase));
@@ -794,7 +854,7 @@
             var d = new AptDoor { Id = apsData.NextDoor++, X = pos.x, Y = pos.y, Z = pos.z, EX = exit.x, EY = exit.y, EZ = exit.z, Block = block, Auto = auto };
             d.Label = block + "-" + (apsData.Doors.Values.Count(x => x.Block == block) + 1).ToString("00");
             d.Type = e.ShortPrefabName.Contains("toptier") ? "vip" : e.ShortPrefabName.Contains("metal") || e.ShortPrefabName.Contains("cell") ? "cell" : "apartment";
-            apsData.Doors[d.Id] = d; doorByNet[e.net.ID.Value] = d.Id; protectedNet.Add(e.net.ID.Value);
+            apsData.Doors[d.Id] = d; doorByNet[e.net.ID.Value] = d.Id; protectedNet.Add(e.net.ID.Value); doorEnt[d.Id] = e;
             ApsSave(); return d;
         }
 
