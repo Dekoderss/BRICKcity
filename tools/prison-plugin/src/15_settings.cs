@@ -2,21 +2,21 @@
         // Built by hand (not from the editor export). A change saves at once; only the changed row is redrawn so the scroll stays put.
         class SetItem { public string Key, Cat, Label, Hint, Unit = "", Kind = "int"; public Func<double> Num; public Func<string> Str; public Action<string> Put; public string Def; public double Min, Max = 1000000; }
 
-        static readonly string[] SetCats = { "ECONOMY", "HOMES", "BUILDING", "LAW & JAIL", "PERMITS", "TAXI & QUESTS", "LEVELS & JOBS", "SWITCHES", "ITEM LISTS", "LIMITS", "ADMIN TOOLS" };
+        static readonly string[] SetCats = { "ECONOMY", "HOMES", "BUILDING", "LAW & JAIL", "PERMITS", "TAXI & QUESTS", "LEVELS & JOBS", "SWITCHES", "ITEM LISTS", "LIMITS", "ADMIN TOOLS", "PIANOMAN" };
         static readonly Dictionary<string, string> SetCatInfo = new Dictionary<string, string>
         {
             ["ECONOMY"] = "Money in: start cash, roll call and the starter kit.", ["HOMES"] = "Rent, deposits, eviction and the sky slots for apartments.",
             ["BUILDING"] = "What each piece and tier costs in the build editor.", ["LAW & JAIL"] = "Stars, fines, bounties, stops and jail time.",
             ["PERMITS"] = "Gun, taxi and build permits: price, renewal, length and level.", ["TAXI & QUESTS"] = "Taxi fares and how quests start.",
             ["LEVELS & JOBS"] = "REP curve, job pay and parole.", ["SWITCHES"] = "Features you can turn on or off.",
-            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.",
+            ["ITEM LISTS"] = "Item shortnames, comma separated.", ["LIMITS"] = "Deployable points every player gets.", ["ADMIN TOOLS"] = "Broadcast to everyone, and every online player's cash.", ["PIANOMAN"] = "Songs the pianist plays (/pianotest <song>): vocals link and piano notes.",
         };
         // field|category|label|hint (fields not listed still show, under ECONOMY)
         static readonly string[] SetText =
         {
             "StartCash|ECONOMY|Start cash|Money a new inmate gets on first join.", "RollCallCash|ECONOMY|Roll call pay|Paid for reaching a roll call zone in time.",
             "RollCallRep|ECONOMY|Roll call REP|REP for each roll call.", "RollCallHours|ECONOMY|Roll call every|Hours between roll calls.",
-            "PianoVocalsUrl|ADMIN TOOLS|Piano vocals address|Web address of the vocals mp3 a boombox plays during /pianotest. Empty = piano only.", "PianoVocalsLeadSeconds|ADMIN TOOLS|Piano waits for vocals|Seconds the piano waits so the vocals stream can start.", "RollCallMinutes|ECONOMY|Roll call lasts|Minutes players get to reach a roll call zone. Zones: /zadmin, Players, Roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
+            "PianoVocalsLeadSeconds|PIANOMAN|Piano waits for vocals|Seconds the piano waits so the vocals stream can start.", "RollCallMinutes|ECONOMY|Roll call lasts|Minutes players get to reach a roll call zone. Zones: /zadmin, Players, Roll call.", "KitItems|ITEM LISTS|Starter kit|shortname:amount, given on first join and after jail.",
             "DoorRentCell|HOMES|Cell rent|Per day. Small cells.", "DoorRentApartment|HOMES|Apartment rent|Per day. Medium homes.", "DoorRentVip|HOMES|VIP suite rent|Per day. Big homes.",
             "VipDiscountPct|HOMES|VIP discount|Rent off for the vip group.", "MaxDaysAhead|HOMES|Max days paid ahead|Most days of rent a tenant can prepay.",
             "GraceHours|HOMES|Eviction after|Hours after rent runs out before eviction.", "WarnHours|HOMES|Rent warning|Hours before rent runs out that tenants are warned.",
@@ -140,6 +140,7 @@
                     Hint = "Cash.  Level " + d.Level + ",  " + d.Stars + " stars,  " + (apt != null ? DoorOf(apt).Label : "no home") + ",  path " + d.Path,
                     Num = () => D(t).Cash, Put = s => { var dd = D(t); var n = (long)Math.Round(double.Parse(s, CultureInfo.InvariantCulture)); CashNote(dd, n - dd.Cash, "admin"); dd.Cash = n; HudDirty(t); } });
             }
+            PianoSettings(list);
             return list;
         }
         static List<string> SplitList(string s) { return (s ?? "").Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x != "").ToList(); }
@@ -275,11 +276,11 @@
             for (int i = 0; i < SetCats.Length; i++)
             {
                 var c = SetCats[i]; var sel = c == cat; var inCat = items.Where(x => x.Cat == c).ToList(); var changed = inCat.Count(Changed);
-                var n = "bcp.settings.side.c" + i; float y0 = i * 46f;
-                Button(o, n, "bcp.settings.side", 0, y0, 204, y0 + 41, "bcp.c bcaset cat " + c.Replace(" ", "").Replace("&", ""), sel ? "1 0.478 0.102 0.92" : "0.118 0.122 0.129 0.96", "", 12, SText);
+                var n = "bcp.settings.side.c" + i; float y0 = i * 42f;   // 12 tabs fit the 504 px side column
+                Button(o, n, "bcp.settings.side", 0, y0, 204, y0 + 38, "bcp.c bcaset cat " + c.Replace(" ", "").Replace("&", ""), sel ? "1 0.478 0.102 0.92" : "0.118 0.122 0.129 0.96", "", 12, SText);
                 o.Add(E(n + ".l", n, Tx(c, 14, sel ? "0.08 0.05 0.02 1" : SText) + "," + Rt(14, 3, 200, 23)));
                 o.Add(E(n + ".s", n, Tx(inCat.Count + " settings" + (changed > 0 ? "  -  " + changed + " changed" : ""), 9, sel ? "0.2 0.1 0.03 1" : changed > 0 ? "1 0.72 0.45 1" : SDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(14, 22, 200, 38)));
-                if (!sel) o.Add(E(n + ".a", n, Img(changed > 0 ? "1 0.478 0.102 1" : "1 1 1 0.06") + "," + Rt(0, 0, 3, 41)));
+                if (!sel) o.Add(E(n + ".a", n, Img(changed > 0 ? "1 0.478 0.102 1" : "1 1 1 0.06") + "," + Rt(0, 0, 3, 38)));
             }
             SetSend(p, o, "bcp.settings.side");
         }
