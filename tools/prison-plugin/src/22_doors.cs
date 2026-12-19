@@ -466,7 +466,7 @@
         }
 
         // ---------- admin window
-        class DoorUi { public string Cat = "all", Find = "", Sure = ""; public int Focus, Page; public HashSet<int> Sel = new HashSet<int>(); }
+        class DoorUi { public string Cat = "all", Find = "", Sure = "", Tag = ""; public int Focus, Page; public HashSet<int> Sel = new HashSet<int>(); }
         readonly Dictionary<ulong, DoorUi> doorUis = new Dictionary<ulong, DoorUi>();
         DoorUi DU(BasePlayer p) { DoorUi u; if (!doorUis.TryGetValue(p.userID, out u)) doorUis[p.userID] = u = new DoorUi(); return u; }
         void DoorsInit() { Route("doors", CmdDoors, true); Route("mydoors", CmdMyDoors); }
@@ -474,7 +474,8 @@
         {
             IEnumerable<AptDoor> q = apsData.Doors.Values;
             if (u.Cat != "all") q = q.Where(d => d.Cat == u.Cat);
-            if (u.Find != "") q = q.Where(d => (d.Label + " " + d.Block + " " + d.OwnerName + " " + d.ShopName + " #" + d.Id + " " + (AptOfDoor(d) != null ? AptOfDoor(d).OwnerName : "")).IndexOf(u.Find, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (u.Tag != "") q = q.Where(d => d.Tags.Contains(u.Tag));
+            if (u.Find != "") q = q.Where(d => (string.Join(" ", d.Tags.ToArray()) + " " + d.Label + " " + d.Block + " " + d.OwnerName + " " + d.ShopName + " #" + d.Id + " " + (AptOfDoor(d) != null ? AptOfDoor(d).OwnerName : "")).IndexOf(u.Find, StringComparison.OrdinalIgnoreCase) >= 0);
             return q.OrderBy(d => d.Block).ThenBy(d => d.Label).ToList();
         }
         List<AptDoor> Targets(DoorUi u)
@@ -507,6 +508,22 @@
                 case "pick": { var id = ArgInt(a, 1); if (!u.Sel.Remove(id)) u.Sel.Add(id); u.Focus = id; break; }
                 case "selall": foreach (var d in DoorList(u)) u.Sel.Add(d.Id); break;
                 case "selnone": u.Sel.Clear(); break;
+                case "prison": PrisonDoorsScan(p); return;
+                case "tagfilter":   // one cycling button: all -> each tag -> all
+                {
+                    var tags = AllTags(); var want = TagNorm(Rest(a, 1));
+                    u.Tag = want != "" ? want : tags.Count == 0 ? "" : u.Tag == "" ? tags[0] : tags.IndexOf(u.Tag) + 1 < tags.Count ? tags[tags.IndexOf(u.Tag) + 1] : "";
+                    u.Page = 0; break;
+                }
+                case "tagsel": if (u.Tag != "") { u.Sel = new HashSet<int>(apsData.Doors.Values.Where(d => d.Tags.Contains(u.Tag)).Select(d => d.Id)); u.Focus = u.Sel.FirstOrDefault(); Msg(p, "Tag group \"" + u.Tag + "\": " + u.Sel.Count + " door(s) ticked. Rule changes now go to all of them."); } else Msg(p, "Pick a tag first (TAG button)."); break;
+                case "tag":
+                {
+                    var t = TagNorm(Rest(a, 2)); if (t == "") break; int n = 0;
+                    foreach (var d in ts) if (Arg(a, 1) == "add" ? TagAdd(d, t) : TagDel(d, t)) n++;
+                    if (Arg(a, 1) != "add" && u.Tag == t && !apsData.Doors.Values.Any(d => d.Tags.Contains(t))) u.Tag = "";
+                    Msg(p, "Tag \"" + t + "\" " + (Arg(a, 1) == "add" ? "added to " : "removed from ") + n + " door(s).");
+                    break;
+                }
                 case "setcat":
                 {
                     var c = Arg(a, 1); if (!new[] { "apartment", "public", "business" }.Contains(c)) break; int skip = 0;
@@ -566,7 +583,8 @@
             o.Add(E("bcp.doors.hd", "bcp.doors.w", Img(PmHead) + "," + Rt(0, 0, 1200, 60)));
             o.Add(E("bcp.doors.hd.a", "bcp.doors.hd", Img(PmAcc) + "," + Rt(0, 0, 5, 60)));
             o.Add(E("bcp.doors.hd.t", "bcp.doors.hd", Tx("DOORS", 26, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(22, 2, 300, 40)));
-            o.Add(E("bcp.doors.hd.s", "bcp.doors.hd", Tx(all.Count + " city doors  -  " + apsData.Apts.Count + " apartments rented  -  " + all.Count(d => d.Owner != 0) + " businesses run  -  rent today " + Money(apsData.TakenToday), 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 38, 700, 56)));
+            o.Add(E("bcp.doors.hd.s", "bcp.doors.hd", Tx(all.Count + " city doors  -  " + apsData.Apts.Count + " apartments rented  -  " + all.Count(d => d.Owner != 0) + " businesses run  -  rent today " + Money(apsData.TakenToday), 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 38, 590, 56)));
+            Button(o, "bcp.doors.prison", "bcp.doors.hd", 600, 14, 812, 46, "bcp.c doors prison", PmBtn, "PRISON DOORS (SCAN + TAG)", 11, PmText);
             Button(o, "bcp.doors.new", "bcp.doors.hd", 820, 14, 1040, 46, "bcp.c doors select", PmAcc, "+  SELECT DOORS IN THE WORLD", 11, "0.08 0.05 0.03 1");
             Button(o, "bcp.doors.back", "bcp.doors.hd", 1048, 14, 1180, 46, "bcp.c doors back", PmBtn, "<  BACK", 13, PmText);
             var cats = new[] { "all", "apartment", "public", "business" }; var names = new[] { "ALL", "APARTMENTS", "PUBLIC", "BUSINESS" };
@@ -575,7 +593,10 @@
                 var on = u.Cat == cats[i]; var n = cats[i] == "all" ? all.Count : all.Count(d => d.Cat == cats[i]);
                 Button(o, "bcp.doors.tab" + i, "bcp.doors.w", 16 + i * 160, 70, 170 + i * 160, 102, "bcp.c doors cat " + cats[i], on ? PmAcc : PmCard, names[i] + "  " + n, 12, on ? "0.08 0.05 0.03 1" : PmText);
             }
-            o.Add(E("bcp.doors.tabh", "bcp.doors.w", Tx("Each category has its own rules. Pick one door, or tick several (or ALL) to change them together.", 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(664, 70, 1184, 102)));
+            var tagOn = u.Tag != "";
+            Button(o, "bcp.doors.tagf", "bcp.doors.w", 664, 70, 864, 102, "bcp.c doors tagfilter", tagOn ? PmAcc : PmCard, "TAG: " + (tagOn ? Up(u.Tag) + "  " + all.Count(d => d.Tags.Contains(u.Tag)) : "ALL  >"), 12, tagOn ? "0.08 0.05 0.03 1" : PmText);
+            Button(o, "bcp.doors.tags", "bcp.doors.w", 870, 70, 1030, 102, "bcp.c doors tagsel", tagOn ? PmBtn : PmCard, "TICK TAG GROUP", 11, tagOn ? PmText : PmDim);
+            o.Add(E("bcp.doors.tabh", "bcp.doors.w", Tx("TAG cycles your tags. TICK TAG GROUP, then any rule you change goes to the whole group.", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(1036, 70, 1184, 102)));
 
             // left: the door list
             o.Add(E("bcp.doors.l", "bcp.doors.w", Img(PmCard) + "," + Rt(16, 112, 396, 646)));
@@ -595,7 +616,7 @@
                 o.Add(E(n + ".bar", n, Img(d.Cat == "public" ? "0.47 0.55 0.61 1" : d.Cat == "business" ? "0.85 0.65 0.3 1" : PmGood) + "," + Rt(0, 0, 3, rh - 4)));
                 Button(o, n + ".ck", n, 8, 8, 30, 30, "bcp.c doors pick " + d.Id, sel ? PmAcc : "0 0 0 0.4", sel ? "X" : "", 11, "0.08 0.05 0.03 1");
                 o.Add(E(n + ".n", n, Tx("#" + d.Id + "  " + d.Label, 12, PmText) + "," + Rt(38, 2, 250, 20)));
-                o.Add(E(n + ".i", n, Tx(CatName(d.Cat) + "  -  " + d.Block + "  -  " + who, 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(38, 19, 270, 36)));
+                o.Add(E(n + ".i", n, Tx(CatName(d.Cat) + "  -  " + d.Block + "  -  " + who + (d.Tags.Count > 0 ? "  -  #" + string.Join(" #", d.Tags.ToArray()) : ""), 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(38, 19, 270, 36)));
                 o.Add(E(n + ".s", n, Tx(st, 9, st == "FREE" || st == "OPEN" || st == "EVERYONE" ? PmGood : st == "OVERDUE" || st == "OFF" ? PmRed : PmDim, "MiddleRight") + "," + Rt(250, 0, 342, 38)));
             }
             if (list.Count == 0) o.Add(E("bcp.doors.ls.none", "bcp.doors.ls", Tx("No doors here yet.\nPress SELECT DOORS IN THE WORLD, look at doors and press E.", 11, PmDim, "MiddleCenter") + "," + Rt(0, 20, 356, 80)));
@@ -628,11 +649,24 @@
                     var x = acts[i].Split('|'); float x0 = 364 + i * 68;
                     Button(o, "bcp.doors.r.a" + i, "bcp.doors.r", x0, 68, x0 + 64, 94, "bcp.c doors " + x[0], (x[0] == "evict" || x[0] == "remove") && x[1] == "SURE?" ? PmRed : PmBtn, x[1], 9, PmText);
                 }
+                // tags of the focused / ticked doors: click one to take it off, type one to add it
+                o.Add(E("bcp.doors.r.tg", "bcp.doors.r", Tx("TAGS", 11, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(14, 130, 60, 156)));
+                var tagN = ts.SelectMany(d => d.Tags).GroupBy(t => t).OrderBy(g => g.Key).ToList(); float tx = 62;
+                foreach (var g in tagN)
+                {
+                    var label = g.Key + (ts.Count > 1 && g.Count() < ts.Count ? " " + g.Count() + "/" + ts.Count : "") + "  x"; float w = 16 + label.Length * 6.5f;
+                    if (tx + w > 556) { o.Add(E("bcp.doors.r.tgm", "bcp.doors.r", Tx("+" + (tagN.Count - tagN.IndexOf(g)) + " more", 9, PmDim, "MiddleLeft") + "," + Rt(tx, 130, tx + 60, 156))); break; }
+                    Button(o, "bcp.doors.r.t_" + g.Key, "bcp.doors.r", tx, 131, tx + w, 155, "bcp.c doors tag del " + g.Key, PmBtn, label, 9, PmText); tx += w + 4;
+                }
+                if (tagN.Count == 0) o.Add(E("bcp.doors.r.tg0", "bcp.doors.r", Tx("no tags yet", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(62, 130, 200, 156)));
+                o.Add(E("bcp.doors.r.tgb", "bcp.doors.r", Img(PmBox) + ",{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"1 1 1 0.08\",\"distance\":\"1 -1\"}," + Rt(564, 131, 762, 155)));
+                o.Add(E("bcp.doors.r.tgp", "bcp.doors.r.tgb", Tx("+ type a tag, Enter" + (ts.Count > 1 ? " (" + ts.Count + " doors)" : ""), 9, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(6, 0, 192, 24)));
+                o.Add(E("bcp.doors.r.tgi", "bcp.doors.r.tgb", PmInput("", "bcp.c doors tag add", 10, "MiddleLeft", 20) + "," + Rt(6, 0, 192, 24)));
                 // rules for the focused door's category, grouped
                 var rules = DoorRules.Where(r => RuleFits(r, f)).ToList(); var rows = new List<string>(); string grp = "";
                 foreach (var r in rules) { if (r.Group != grp) { grp = r.Group; rows.Add("#" + grp); } rows.Add(r.Key); }
                 float rowH = 44, cH = Math.Max(420, rows.Count * rowH + 4);
-                o.Add(E("bcp.doors.rs", "bcp.doors.r", Img("0 0 0 0.25") + "," + PmScroll(cH) + "," + Rt(14, 130, 762, 526)));
+                o.Add(E("bcp.doors.rs", "bcp.doors.r", Img("0 0 0 0.25") + "," + PmScroll(cH) + "," + Rt(14, 162, 762, 526)));
                 for (int i = 0; i < rows.Count; i++)
                 {
                     var n = "bcp.doors.rs.r" + i; float y = 2 + i * rowH;

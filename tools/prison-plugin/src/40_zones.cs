@@ -606,7 +606,8 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
         }
         void CmdZone(BasePlayer p, string[] a)
         {
-            if (Arg(a, 0) != "ed") { Msg(p, "Zone editor: /zadmin  (presets: /zone ed preset <" + string.Join("|", ZonePresets.Keys.ToArray()) + ">)"); return; }
+            if (Arg(a, 0) == "prison") { CmdZonePrison(p, a.Skip(1).ToArray()); return; }
+            if (Arg(a, 0) != "ed") { Msg(p, "Zone editor: /zadmin  (prison rooms: /zone prison)  (presets: /zone ed preset <" + string.Join("|", ZonePresets.Keys.ToArray()) + ">)"); return; }
             var e = ZE(p); ZEdStart(p); var d = e.Draft; var w = Arg(a, 1); e.Status = "";
             switch (w)
             {
