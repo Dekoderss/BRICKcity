@@ -1407,6 +1407,7 @@ namespace Oxide.Plugins
             // 22_doors.cs: category, rule overrides, business renter
             public string Cat = "apartment", OwnerName = "", ShopName = ""; public Dictionary<string, string> R = new Dictionary<string, string>();
             public ulong Owner; public long PaidUntil, Overdue, Since; public List<ulong> Keys = new List<ulong>(); public bool ShopOpen; public List<string> Log = new List<string>();
+            public List<string> Tags = new List<string>();   // free tags, e.g. prison, cell, staff (41_prisonzones.cs)
             public float LX, LY, LZ; public bool LSet, LFlip;   // code lock spot, local to the door's lock bone (MOVE LOCK)
             [JsonIgnore] public Vector3 Pos { get { return new Vector3(X, Y, Z); } }
             [JsonIgnore] public Vector3 Exit { get { return EX == 0 && EZ == 0 ? new Vector3(X, Y, Z) : new Vector3(EX, EY, EZ); } }
@@ -3729,7 +3730,7 @@ namespace Oxide.Plugins
         }
 
         // ---------- admin window
-        class DoorUi { public string Cat = "all", Find = "", Sure = ""; public int Focus, Page; public HashSet<int> Sel = new HashSet<int>(); }
+        class DoorUi { public string Cat = "all", Find = "", Sure = "", Tag = ""; public int Focus, Page; public HashSet<int> Sel = new HashSet<int>(); }
         readonly Dictionary<ulong, DoorUi> doorUis = new Dictionary<ulong, DoorUi>();
         DoorUi DU(BasePlayer p) { DoorUi u; if (!doorUis.TryGetValue(p.userID, out u)) doorUis[p.userID] = u = new DoorUi(); return u; }
         void DoorsInit() { Route("doors", CmdDoors, true); Route("mydoors", CmdMyDoors); }
@@ -3737,7 +3738,8 @@ namespace Oxide.Plugins
         {
             IEnumerable<AptDoor> q = apsData.Doors.Values;
             if (u.Cat != "all") q = q.Where(d => d.Cat == u.Cat);
-            if (u.Find != "") q = q.Where(d => (d.Label + " " + d.Block + " " + d.OwnerName + " " + d.ShopName + " #" + d.Id + " " + (AptOfDoor(d) != null ? AptOfDoor(d).OwnerName : "")).IndexOf(u.Find, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (u.Tag != "") q = q.Where(d => d.Tags.Contains(u.Tag));
+            if (u.Find != "") q = q.Where(d => (string.Join(" ", d.Tags.ToArray()) + " " + d.Label + " " + d.Block + " " + d.OwnerName + " " + d.ShopName + " #" + d.Id + " " + (AptOfDoor(d) != null ? AptOfDoor(d).OwnerName : "")).IndexOf(u.Find, StringComparison.OrdinalIgnoreCase) >= 0);
             return q.OrderBy(d => d.Block).ThenBy(d => d.Label).ToList();
         }
         List<AptDoor> Targets(DoorUi u)
@@ -3770,6 +3772,22 @@ namespace Oxide.Plugins
                 case "pick": { var id = ArgInt(a, 1); if (!u.Sel.Remove(id)) u.Sel.Add(id); u.Focus = id; break; }
                 case "selall": foreach (var d in DoorList(u)) u.Sel.Add(d.Id); break;
                 case "selnone": u.Sel.Clear(); break;
+                case "prison": PrisonDoorsScan(p); return;
+                case "tagfilter":   // one cycling button: all -> each tag -> all
+                {
+                    var tags = AllTags(); var want = TagNorm(Rest(a, 1));
+                    u.Tag = want != "" ? want : tags.Count == 0 ? "" : u.Tag == "" ? tags[0] : tags.IndexOf(u.Tag) + 1 < tags.Count ? tags[tags.IndexOf(u.Tag) + 1] : "";
+                    u.Page = 0; break;
+                }
+                case "tagsel": if (u.Tag != "") { u.Sel = new HashSet<int>(apsData.Doors.Values.Where(d => d.Tags.Contains(u.Tag)).Select(d => d.Id)); u.Focus = u.Sel.FirstOrDefault(); Msg(p, "Tag group \"" + u.Tag + "\": " + u.Sel.Count + " door(s) ticked. Rule changes now go to all of them."); } else Msg(p, "Pick a tag first (TAG button)."); break;
+                case "tag":
+                {
+                    var t = TagNorm(Rest(a, 2)); if (t == "") break; int n = 0;
+                    foreach (var d in ts) if (Arg(a, 1) == "add" ? TagAdd(d, t) : TagDel(d, t)) n++;
+                    if (Arg(a, 1) != "add" && u.Tag == t && !apsData.Doors.Values.Any(d => d.Tags.Contains(t))) u.Tag = "";
+                    Msg(p, "Tag \"" + t + "\" " + (Arg(a, 1) == "add" ? "added to " : "removed from ") + n + " door(s).");
+                    break;
+                }
                 case "setcat":
                 {
                     var c = Arg(a, 1); if (!new[] { "apartment", "public", "business" }.Contains(c)) break; int skip = 0;
@@ -3829,7 +3847,8 @@ namespace Oxide.Plugins
             o.Add(E("bcp.doors.hd", "bcp.doors.w", Img(PmHead) + "," + Rt(0, 0, 1200, 60)));
             o.Add(E("bcp.doors.hd.a", "bcp.doors.hd", Img(PmAcc) + "," + Rt(0, 0, 5, 60)));
             o.Add(E("bcp.doors.hd.t", "bcp.doors.hd", Tx("DOORS", 26, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(22, 2, 300, 40)));
-            o.Add(E("bcp.doors.hd.s", "bcp.doors.hd", Tx(all.Count + " city doors  -  " + apsData.Apts.Count + " apartments rented  -  " + all.Count(d => d.Owner != 0) + " businesses run  -  rent today " + Money(apsData.TakenToday), 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 38, 700, 56)));
+            o.Add(E("bcp.doors.hd.s", "bcp.doors.hd", Tx(all.Count + " city doors  -  " + apsData.Apts.Count + " apartments rented  -  " + all.Count(d => d.Owner != 0) + " businesses run  -  rent today " + Money(apsData.TakenToday), 11, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(24, 38, 590, 56)));
+            Button(o, "bcp.doors.prison", "bcp.doors.hd", 600, 14, 812, 46, "bcp.c doors prison", PmBtn, "PRISON DOORS (SCAN + TAG)", 11, PmText);
             Button(o, "bcp.doors.new", "bcp.doors.hd", 820, 14, 1040, 46, "bcp.c doors select", PmAcc, "+  SELECT DOORS IN THE WORLD", 11, "0.08 0.05 0.03 1");
             Button(o, "bcp.doors.back", "bcp.doors.hd", 1048, 14, 1180, 46, "bcp.c doors back", PmBtn, "<  BACK", 13, PmText);
             var cats = new[] { "all", "apartment", "public", "business" }; var names = new[] { "ALL", "APARTMENTS", "PUBLIC", "BUSINESS" };
@@ -3838,7 +3857,10 @@ namespace Oxide.Plugins
                 var on = u.Cat == cats[i]; var n = cats[i] == "all" ? all.Count : all.Count(d => d.Cat == cats[i]);
                 Button(o, "bcp.doors.tab" + i, "bcp.doors.w", 16 + i * 160, 70, 170 + i * 160, 102, "bcp.c doors cat " + cats[i], on ? PmAcc : PmCard, names[i] + "  " + n, 12, on ? "0.08 0.05 0.03 1" : PmText);
             }
-            o.Add(E("bcp.doors.tabh", "bcp.doors.w", Tx("Each category has its own rules. Pick one door, or tick several (or ALL) to change them together.", 10, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(664, 70, 1184, 102)));
+            var tagOn = u.Tag != "";
+            Button(o, "bcp.doors.tagf", "bcp.doors.w", 664, 70, 864, 102, "bcp.c doors tagfilter", tagOn ? PmAcc : PmCard, "TAG: " + (tagOn ? Up(u.Tag) + "  " + all.Count(d => d.Tags.Contains(u.Tag)) : "ALL  >"), 12, tagOn ? "0.08 0.05 0.03 1" : PmText);
+            Button(o, "bcp.doors.tags", "bcp.doors.w", 870, 70, 1030, 102, "bcp.c doors tagsel", tagOn ? PmBtn : PmCard, "TICK TAG GROUP", 11, tagOn ? PmText : PmDim);
+            o.Add(E("bcp.doors.tabh", "bcp.doors.w", Tx("TAG cycles your tags. TICK TAG GROUP, then any rule you change goes to the whole group.", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(1036, 70, 1184, 102)));
 
             // left: the door list
             o.Add(E("bcp.doors.l", "bcp.doors.w", Img(PmCard) + "," + Rt(16, 112, 396, 646)));
@@ -3858,7 +3880,7 @@ namespace Oxide.Plugins
                 o.Add(E(n + ".bar", n, Img(d.Cat == "public" ? "0.47 0.55 0.61 1" : d.Cat == "business" ? "0.85 0.65 0.3 1" : PmGood) + "," + Rt(0, 0, 3, rh - 4)));
                 Button(o, n + ".ck", n, 8, 8, 30, 30, "bcp.c doors pick " + d.Id, sel ? PmAcc : "0 0 0 0.4", sel ? "X" : "", 11, "0.08 0.05 0.03 1");
                 o.Add(E(n + ".n", n, Tx("#" + d.Id + "  " + d.Label, 12, PmText) + "," + Rt(38, 2, 250, 20)));
-                o.Add(E(n + ".i", n, Tx(CatName(d.Cat) + "  -  " + d.Block + "  -  " + who, 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(38, 19, 270, 36)));
+                o.Add(E(n + ".i", n, Tx(CatName(d.Cat) + "  -  " + d.Block + "  -  " + who + (d.Tags.Count > 0 ? "  -  #" + string.Join(" #", d.Tags.ToArray()) : ""), 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(38, 19, 270, 36)));
                 o.Add(E(n + ".s", n, Tx(st, 9, st == "FREE" || st == "OPEN" || st == "EVERYONE" ? PmGood : st == "OVERDUE" || st == "OFF" ? PmRed : PmDim, "MiddleRight") + "," + Rt(250, 0, 342, 38)));
             }
             if (list.Count == 0) o.Add(E("bcp.doors.ls.none", "bcp.doors.ls", Tx("No doors here yet.\nPress SELECT DOORS IN THE WORLD, look at doors and press E.", 11, PmDim, "MiddleCenter") + "," + Rt(0, 20, 356, 80)));
@@ -3891,11 +3913,24 @@ namespace Oxide.Plugins
                     var x = acts[i].Split('|'); float x0 = 364 + i * 68;
                     Button(o, "bcp.doors.r.a" + i, "bcp.doors.r", x0, 68, x0 + 64, 94, "bcp.c doors " + x[0], (x[0] == "evict" || x[0] == "remove") && x[1] == "SURE?" ? PmRed : PmBtn, x[1], 9, PmText);
                 }
+                // tags of the focused / ticked doors: click one to take it off, type one to add it
+                o.Add(E("bcp.doors.r.tg", "bcp.doors.r", Tx("TAGS", 11, PmAcc, "MiddleLeft", "permanentmarker.ttf") + "," + Rt(14, 130, 60, 156)));
+                var tagN = ts.SelectMany(d => d.Tags).GroupBy(t => t).OrderBy(g => g.Key).ToList(); float tx = 62;
+                foreach (var g in tagN)
+                {
+                    var label = g.Key + (ts.Count > 1 && g.Count() < ts.Count ? " " + g.Count() + "/" + ts.Count : "") + "  x"; float w = 16 + label.Length * 6.5f;
+                    if (tx + w > 556) { o.Add(E("bcp.doors.r.tgm", "bcp.doors.r", Tx("+" + (tagN.Count - tagN.IndexOf(g)) + " more", 9, PmDim, "MiddleLeft") + "," + Rt(tx, 130, tx + 60, 156))); break; }
+                    Button(o, "bcp.doors.r.t_" + g.Key, "bcp.doors.r", tx, 131, tx + w, 155, "bcp.c doors tag del " + g.Key, PmBtn, label, 9, PmText); tx += w + 4;
+                }
+                if (tagN.Count == 0) o.Add(E("bcp.doors.r.tg0", "bcp.doors.r", Tx("no tags yet", 9, PmDim, "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(62, 130, 200, 156)));
+                o.Add(E("bcp.doors.r.tgb", "bcp.doors.r", Img(PmBox) + ",{\"type\":\"UnityEngine.UI.Outline\",\"color\":\"1 1 1 0.08\",\"distance\":\"1 -1\"}," + Rt(564, 131, 762, 155)));
+                o.Add(E("bcp.doors.r.tgp", "bcp.doors.r.tgb", Tx("+ type a tag, Enter" + (ts.Count > 1 ? " (" + ts.Count + " doors)" : ""), 9, "1 1 1 0.22", "MiddleLeft", "robotocondensed-regular.ttf") + "," + Rt(6, 0, 192, 24)));
+                o.Add(E("bcp.doors.r.tgi", "bcp.doors.r.tgb", PmInput("", "bcp.c doors tag add", 10, "MiddleLeft", 20) + "," + Rt(6, 0, 192, 24)));
                 // rules for the focused door's category, grouped
                 var rules = DoorRules.Where(r => RuleFits(r, f)).ToList(); var rows = new List<string>(); string grp = "";
                 foreach (var r in rules) { if (r.Group != grp) { grp = r.Group; rows.Add("#" + grp); } rows.Add(r.Key); }
                 float rowH = 44, cH = Math.Max(420, rows.Count * rowH + 4);
-                o.Add(E("bcp.doors.rs", "bcp.doors.r", Img("0 0 0 0.25") + "," + PmScroll(cH) + "," + Rt(14, 130, 762, 526)));
+                o.Add(E("bcp.doors.rs", "bcp.doors.r", Img("0 0 0 0.25") + "," + PmScroll(cH) + "," + Rt(14, 162, 762, 526)));
                 for (int i = 0; i < rows.Count; i++)
                 {
                     var n = "bcp.doors.rs.r" + i; float y = 2 + i * rowH;
@@ -6191,7 +6226,8 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
         }
         void CmdZone(BasePlayer p, string[] a)
         {
-            if (Arg(a, 0) != "ed") { Msg(p, "Zone editor: /zadmin  (presets: /zone ed preset <" + string.Join("|", ZonePresets.Keys.ToArray()) + ">)"); return; }
+            if (Arg(a, 0) == "prison") { CmdZonePrison(p, a.Skip(1).ToArray()); return; }
+            if (Arg(a, 0) != "ed") { Msg(p, "Zone editor: /zadmin  (prison rooms: /zone prison)  (presets: /zone ed preset <" + string.Join("|", ZonePresets.Keys.ToArray()) + ">)"); return; }
             var e = ZE(p); ZEdStart(p); var d = e.Draft; var w = Arg(a, 1); e.Status = "";
             switch (w)
             {
@@ -6348,6 +6384,317 @@ act.good.surrender|Surrendering to guards|GOOD|1|0|8|on|no";
             foreach (var sx in new[] { -1, 1 }) foreach (var sy in new[] { -1, 1 }) foreach (var sz in new[] { -1, 1 }) c[n++] = z.Centre + rot * new Vector3(h.x * sx, h.y * sy, h.z * sz);
             int[,] edges = { { 0, 1 }, { 0, 2 }, { 0, 4 }, { 1, 3 }, { 1, 5 }, { 2, 3 }, { 2, 6 }, { 3, 7 }, { 4, 5 }, { 4, 6 }, { 5, 7 }, { 6, 7 } };
             for (int i = 0; i < 12; i++) p.SendConsoleCommand("ddraw.line", 10f, Color.green, c[edges[i, 0]], c[edges[i, 1]]);
+        }
+
+        // ======================================================================== 41_prisonzones.cs
+        // Prison preset: /zone prison makes one zone per room of the RustEdit prison (BrickCityMAPv2 PRISON v22+, room list from export-v20b)
+        // plus one zone over the whole prison; /zone prison doors (or PRISON DOORS in /doors) puts every map door inside it into APS, with tags.
+        const string PrisonAllId = "prison_all";
+        const float PrisonWall = 0.15f;   // half a wall: zones stop at the wall faces, not the wall centre lines
+        // name | xmin | xmax | zmin | zmax | floor y | ceiling y   (wall centre lines, world coordinates)
+        const string PrisonRooms = @"
+F1 Main hallway|-306|-234|833|837|36.8|41
+F1 Barber shop|-270|-254|849|859|36.8|41
+F1 Black market stash|-240|-234|849|859|36.8|41
+F1 Commissary (business)|-264|-254|837|849|36.8|41
+F1 Commissary queue|-270|-264|837|849|36.8|41
+F1 Hallway North-east|-254|-250|837|859|36.8|41
+F1 Metal shop|-250|-240|849|859|36.8|41
+F1 Stairs east|-240|-234|837|849|36.8|41
+F1 Workshop|-270|-234|859|865|36.8|41
+F1 Workshop tool store|-250|-240|837|849|36.8|41
+F1 Hallway North-west|-290|-286|837|865|36.8|41
+F1 Kitchen|-306|-290|849|865|36.8|41
+F1 Kitchen dry stores|-300|-290|837|849|36.8|41
+F1 Mess hall|-286|-270|837|853|36.8|41
+F1 Pantry + mop store|-286|-270|853|865|36.8|41
+F1 Stairs west|-306|-300|837|849|36.8|41
+F1 Admin lobby|-270|-254|823|833|36.8|41
+F1 Armory|-250|-234|811|817|36.8|41
+F1 Case managers office|-270|-254|817|823|36.8|41
+F1 Guard post|-250|-234|817|823|36.8|41
+F1 Hallway South-east|-254|-250|811|833|36.8|41
+F1 Mail room|-270|-262|811|817|36.8|41
+F1 Records store|-262|-254|811|817|36.8|41
+F1 Staff room / briefing|-250|-234|823|833|36.8|41
+F1 Warden office|-270|-234|805|811|36.8|41
+F1 Hallway South-west|-290|-286|811|833|36.8|41
+F1 Holding tank 1|-286|-270|817|823|36.8|41
+F1 Holding tank 2|-286|-270|811|817|36.8|41
+F1 Intake & processing|-286|-270|823|833|36.8|41
+F1 Lawyer visit room|-306|-296|811|817|36.8|41
+F1 Phone room|-296|-290|811|817|36.8|41
+F1 Strip search + property store|-306|-270|805|811|36.8|41
+F1 Visiting room|-306|-290|823|833|36.8|41
+F1 Visitor waiting|-306|-290|817|823|36.8|41
+F2 Cell A01|-304|-300|805|810|41.3|45.5
+F2 Cell A02|-300|-296|805|810|41.3|45.5
+F2 Cell A03|-296|-292|805|810|41.3|45.5
+F2 Cell A04|-292|-288|805|810|41.3|45.5
+F2 Cell A05|-288|-284|805|810|41.3|45.5
+F2 Cell A06|-284|-280|805|810|41.3|45.5
+F2 Cell A07|-280|-276|805|810|41.3|45.5
+F2 Cell A08|-276|-272|805|810|41.3|45.5
+F2 Cell A09|-302|-298|814|819|41.3|45.5
+F2 Cell A10|-298|-294|814|819|41.3|45.5
+F2 Cell A11|-294|-290|814|819|41.3|45.5
+F2 Cell A12|-290|-286|814|819|41.3|45.5
+F2 Cell A13|-286|-282|814|819|41.3|45.5
+F2 Cell A14|-282|-278|814|819|41.3|45.5
+F2 Cell A15|-278|-274|814|819|41.3|45.5
+F2 Cell A16|-302|-298|819|824|41.3|45.5
+F2 Cell A17|-298|-294|819|824|41.3|45.5
+F2 Cell A18|-294|-290|819|824|41.3|45.5
+F2 Cell A19|-290|-286|819|824|41.3|45.5
+F2 Cell A20|-286|-282|819|824|41.3|45.5
+F2 Cell A21|-282|-278|819|824|41.3|45.5
+F2 Cell A22|-278|-274|819|824|41.3|45.5
+F2 Cell A23|-302|-298|828|833|41.3|45.5
+F2 Cell A24|-298|-294|828|833|41.3|45.5
+F2 Cell A25|-294|-290|828|833|41.3|45.5
+F2 Cell A26|-290|-286|828|833|41.3|45.5
+F2 Cell A27|-286|-282|828|833|41.3|45.5
+F2 Cell A28|-282|-278|828|833|41.3|45.5
+F2 Cell A29|-278|-274|828|833|41.3|45.5
+F2 Cell Block A dayroom|-306|-270|805|833|41.3|45.5
+F2 Cell B01|-268|-264|805|810|41.3|45.5
+F2 Cell B02|-264|-260|805|810|41.3|45.5
+F2 Cell B03|-260|-256|805|810|41.3|45.5
+F2 Cell B04|-256|-252|805|810|41.3|45.5
+F2 Cell B05|-252|-248|805|810|41.3|45.5
+F2 Cell B06|-248|-244|805|810|41.3|45.5
+F2 Cell B07|-244|-240|805|810|41.3|45.5
+F2 Cell B08|-240|-236|805|810|41.3|45.5
+F2 Cell B09|-266|-262|814|819|41.3|45.5
+F2 Cell B10|-262|-258|814|819|41.3|45.5
+F2 Cell B11|-258|-254|814|819|41.3|45.5
+F2 Cell B12|-254|-250|814|819|41.3|45.5
+F2 Cell B13|-250|-246|814|819|41.3|45.5
+F2 Cell B14|-246|-242|814|819|41.3|45.5
+F2 Cell B15|-242|-238|814|819|41.3|45.5
+F2 Cell B16|-266|-262|819|824|41.3|45.5
+F2 Cell B17|-262|-258|819|824|41.3|45.5
+F2 Cell B18|-258|-254|819|824|41.3|45.5
+F2 Cell B19|-254|-250|819|824|41.3|45.5
+F2 Cell B20|-250|-246|819|824|41.3|45.5
+F2 Cell B21|-246|-242|819|824|41.3|45.5
+F2 Cell B22|-242|-238|819|824|41.3|45.5
+F2 Cell B23|-266|-262|828|833|41.3|45.5
+F2 Cell B24|-262|-258|828|833|41.3|45.5
+F2 Cell B25|-258|-254|828|833|41.3|45.5
+F2 Cell B26|-254|-250|828|833|41.3|45.5
+F2 Cell B27|-250|-246|828|833|41.3|45.5
+F2 Cell B28|-246|-242|828|833|41.3|45.5
+F2 Cell B29|-242|-238|828|833|41.3|45.5
+F2 Cell Block B dayroom|-270|-234|805|833|41.3|45.5
+F2 Main hallway|-306|-234|833|837|41.3|45.5
+F2 Control room (blocks A-B)|-250|-240|837|849|41.3|45.5
+F2 Guard post north|-250|-240|849|859|41.3|45.5
+F2 Gym storage|-240|-234|849|859|41.3|45.5
+F2 Hallway North-east|-254|-250|837|859|41.3|45.5
+F2 Infirmary treatment|-270|-254|837|849|41.3|45.5
+F2 Infirmary ward|-270|-254|849|859|41.3|45.5
+F2 Showers east|-270|-234|859|865|41.3|45.5
+F2 Stairs east|-240|-234|837|849|41.3|45.5
+F2 Changing west|-306|-290|849|859|41.3|45.5
+F2 Gym|-306|-270|859|865|41.3|45.5
+F2 Hallway North-west|-290|-286|837|859|41.3|45.5
+F2 Laundry (drying & folding)|-286|-276|849|859|41.3|45.5
+F2 Laundry (washers)|-286|-270|837|849|41.3|45.5
+F2 Linen store|-276|-270|849|859|41.3|45.5
+F2 Showers west|-300|-290|837|849|41.3|45.5
+F2 Stairs west|-306|-300|837|849|41.3|45.5
+F3 Cell Block C dayroom|-306|-270|805|833|45.8|50
+F3 Cell C01|-304|-300|805|810|45.8|50
+F3 Cell C02|-300|-296|805|810|45.8|50
+F3 Cell C03|-296|-292|805|810|45.8|50
+F3 Cell C04|-292|-288|805|810|45.8|50
+F3 Cell C05|-288|-284|805|810|45.8|50
+F3 Cell C06|-284|-280|805|810|45.8|50
+F3 Cell C07|-280|-276|805|810|45.8|50
+F3 Cell C08|-276|-272|805|810|45.8|50
+F3 Cell C09|-302|-298|814|819|45.8|50
+F3 Cell C10|-298|-294|814|819|45.8|50
+F3 Cell C11|-294|-290|814|819|45.8|50
+F3 Cell C12|-290|-286|814|819|45.8|50
+F3 Cell C13|-286|-282|814|819|45.8|50
+F3 Cell C14|-282|-278|814|819|45.8|50
+F3 Cell C15|-278|-274|814|819|45.8|50
+F3 Cell C16|-302|-298|819|824|45.8|50
+F3 Cell C17|-298|-294|819|824|45.8|50
+F3 Cell C18|-294|-290|819|824|45.8|50
+F3 Cell C19|-290|-286|819|824|45.8|50
+F3 Cell C20|-286|-282|819|824|45.8|50
+F3 Cell C21|-282|-278|819|824|45.8|50
+F3 Cell C22|-278|-274|819|824|45.8|50
+F3 Cell C23|-302|-298|828|833|45.8|50
+F3 Cell C24|-298|-294|828|833|45.8|50
+F3 Cell C25|-294|-290|828|833|45.8|50
+F3 Cell C26|-290|-286|828|833|45.8|50
+F3 Cell C27|-286|-282|828|833|45.8|50
+F3 Cell C28|-282|-278|828|833|45.8|50
+F3 Cell C29|-278|-274|828|833|45.8|50
+F3 Cell Block D dayroom|-270|-234|805|833|45.8|50
+F3 Cell D01|-268|-264|805|810|45.8|50
+F3 Cell D02|-264|-260|805|810|45.8|50
+F3 Cell D03|-260|-256|805|810|45.8|50
+F3 Cell D04|-256|-252|805|810|45.8|50
+F3 Cell D05|-252|-248|805|810|45.8|50
+F3 Cell D06|-248|-244|805|810|45.8|50
+F3 Cell D07|-244|-240|805|810|45.8|50
+F3 Cell D08|-240|-236|805|810|45.8|50
+F3 Cell D09|-266|-262|814|819|45.8|50
+F3 Cell D10|-262|-258|814|819|45.8|50
+F3 Cell D11|-258|-254|814|819|45.8|50
+F3 Cell D12|-254|-250|814|819|45.8|50
+F3 Cell D13|-250|-246|814|819|45.8|50
+F3 Cell D14|-246|-242|814|819|45.8|50
+F3 Cell D15|-242|-238|814|819|45.8|50
+F3 Cell D16|-266|-262|819|824|45.8|50
+F3 Cell D17|-262|-258|819|824|45.8|50
+F3 Cell D18|-258|-254|819|824|45.8|50
+F3 Cell D19|-254|-250|819|824|45.8|50
+F3 Cell D20|-250|-246|819|824|45.8|50
+F3 Cell D21|-246|-242|819|824|45.8|50
+F3 Cell D22|-242|-238|819|824|45.8|50
+F3 Cell D23|-266|-262|828|833|45.8|50
+F3 Cell D24|-262|-258|828|833|45.8|50
+F3 Cell D25|-258|-254|828|833|45.8|50
+F3 Cell D26|-254|-250|828|833|45.8|50
+F3 Cell D27|-250|-246|828|833|45.8|50
+F3 Cell D28|-246|-242|828|833|45.8|50
+F3 Cell D29|-242|-238|828|833|45.8|50
+F3 Main hallway|-306|-234|833|837|45.8|50
+F3 Cell E1 (APS rentable)|-250|-245|837|849|45.8|50
+F3 Cell E2 (APS rentable)|-245|-240|837|849|45.8|50
+F3 Cell E3 (APS rentable)|-250|-234|849|859|45.8|50
+F3 Cell E4 (APS rentable)|-270|-254|843|851|45.8|50
+F3 Cell E5 (APS rentable)|-270|-254|851|859|45.8|50
+F3 Common room (mission board)|-270|-234|859|865|45.8|50
+F3 Hallway North-east|-254|-250|837|859|45.8|50
+F3 Solitary 1|-270|-266|837|843|45.8|50
+F3 Solitary 2|-266|-262|837|843|45.8|50
+F3 Solitary 3|-262|-258|837|843|45.8|50
+F3 Solitary desk|-258|-254|837|843|45.8|50
+F3 Stairs east|-240|-234|837|849|45.8|50
+F3 Book store|-300|-290|837|849|45.8|50
+F3 Chapel|-306|-270|859|865|45.8|50
+F3 Classroom|-286|-270|837|849|45.8|50
+F3 Classroom 2|-286|-270|849|859|45.8|50
+F3 Computer lab|-306|-298|849|859|45.8|50
+F3 Hallway North-west|-290|-286|837|859|45.8|50
+F3 Library|-298|-290|849|859|45.8|50
+F3 Stairs west|-306|-300|837|849|45.8|50
+";
+        void CmdZonePrison(BasePlayer p, string[] a)
+        {
+            switch (Arg(a, 0))
+            {
+                case "": case "build": PrisonZonesBuild(p, false); return;
+                case "reset": PrisonZonesBuild(p, true); return;
+                case "clear": { var n = zones.RemoveAll(z => z.Preset == "prison"); ZoneGridBuild(); ZonesSave(true); Msg(p, n + " prison zone(s) removed."); return; }
+                case "doors": PrisonDoorsScan(p); return;
+            }
+            Msg(p, "/zone prison [build | reset | clear | doors]  build = add missing room zones (keeps your edits), reset = rebuild all with default settings, doors = put the prison's doors into APS with tags.");
+        }
+        void PrisonZonesBuild(BasePlayer p, bool reset)
+        {
+            int made = 0, kept = 0; float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+            foreach (var line in PrisonRooms.Split('\n'))
+            {
+                var f = line.Trim().Split('|'); if (f.Length < 7) continue;
+                var v = f.Skip(1).Select(s => float.Parse(s, CultureInfo.InvariantCulture)).ToArray();
+                x0 = Mathf.Min(x0, v[0]); x1 = Mathf.Max(x1, v[1]); z0 = Mathf.Min(z0, v[2]); z1 = Mathf.Max(z1, v[3]); y0 = Mathf.Min(y0, v[4]); y1 = Mathf.Max(y1, v[5]);
+                var id = "pr_" + Slug(f[0]);
+                var old = zones.FirstOrDefault(z => z.Id == id);
+                if (old != null && !reset) { kept++; continue; }
+                if (old != null) zones.Remove(old);
+                var cell = f[0].Contains(" Cell ") && !f[0].Contains("dayroom");
+                var bottom = v[4] - 0.25f; var top = v[5] - 0.05f;   // feet stand on the floor; stop under the next floor's slab
+                zones.Add(new ZoneDef
+                {
+                    Id = id, Name = f[0], Sub = "Prison floor " + f[0].Substring(1, 1), Type = "custom", Preset = "prison",
+                    Priority = cell ? 7 : f[0].Contains("dayroom") || f[0].Contains("allway") || f[0].Contains("Stairs") ? 5 : 6,
+                    X = (v[0] + v[1]) / 2f, Z = (v[2] + v[3]) / 2f, Y = (bottom + top) / 2f,
+                    SizeX = v[1] - v[0] - 2 * PrisonWall, SizeZ = v[3] - v[2] - 2 * PrisonWall, SizeY = top - bottom,
+                });
+                made++;
+            }
+            var all = zones.FirstOrDefault(z => z.Id == PrisonAllId);
+            if (all == null || reset)
+            {
+                if (all != null) zones.Remove(all);
+                const float m = 0.5f;   // a bit past the outer walls so doors in them count
+                zones.Add(new ZoneDef { Id = PrisonAllId, Name = "Brick City Prison", Sub = "Whole prison", Type = "custom", Preset = "prison", Priority = 3,
+                    X = (x0 + x1) / 2f, Z = (z0 + z1) / 2f, Y = (y0 - 1f + y1 + 1f) / 2f, SizeX = x1 - x0 + 2 * m, SizeZ = z1 - z0 + 2 * m, SizeY = y1 - y0 + 2f });
+                made++;
+            }
+            else kept++;
+            ZoneGridBuild(); ZonesSave(true);
+            Msg(p, "Prison zones: " + made + " made, " + kept + " kept (" + zones.Count(z => z.Preset == "prison") + " in all, default settings). Edit them in /zadmin (search \"F1\", \"Cell\"...). Next: /zone prison doors.");
+        }
+        static string Slug(string s) { var sb = new System.Text.StringBuilder(); foreach (var c in s.ToLowerInvariant()) sb.Append(char.IsLetterOrDigit(c) ? c : '_'); return System.Text.RegularExpressions.Regex.Replace(sb.ToString(), "_+", "_").Trim('_'); }
+
+        // ---------- door tags (also used by the DOORS window)
+        static string TagNorm(string t) { var s = Slug(t ?? ""); return s.Length > 20 ? s.Substring(0, 20) : s; }
+        static bool TagAdd(AptDoor d, string t) { t = TagNorm(t); if (t == "" || d.Tags.Contains(t)) return false; d.Tags.Add(t); d.Tags.Sort(); return true; }
+        static bool TagDel(AptDoor d, string t) { return d.Tags.Remove(TagNorm(t)); }
+        List<string> AllTags() { return apsData.Doors.Values.SelectMany(d => d.Tags).Distinct().OrderBy(t => t).ToList(); }
+        // what kind of room a door leads into
+        static string PrisonTag(string room)
+        {
+            Func<string[], bool> has = ws => ws.Any(w => room.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (room.Contains(" Cell ") && !room.Contains("dayroom")) return "cell";
+            if (has(new[] { "Solitary" })) return "solitary";
+            if (has(new[] { "Warden", "Armory", "Guard post", "Records", "Mail room", "Staff room", "Case managers", "Control room", "Admin lobby" })) return "staff";
+            if (has(new[] { "Holding", "Intake", "Strip search", "Lawyer", "Visit", "Phone" })) return "intake";
+            if (has(new[] { "Kitchen", "Pantry", "Workshop", "Metal shop", "Laundry", "Linen", "store" })) return "work";
+            if (has(new[] { "Infirmary" })) return "medical";
+            if (has(new[] { "Hallway", "Stairs" })) return "hallway";
+            return "common";
+        }
+        void PrisonDoorsScan(BasePlayer p)
+        {
+            var all = zones.FirstOrDefault(z => z.Id == PrisonAllId);
+            if (all == null) { Msg(p, "No prison zone yet: run /zone prison first."); return; }
+            var rooms = zones.Where(z => z.Preset == "prison" && z.Id != PrisonAllId && z.SizeX > 0).ToList();
+            int found = 0, added = 0, rented = 0; var count = new Dictionary<string, int>(); var ids = new List<int>();
+            foreach (var bn in BaseNetworkable.serverEntities.ToList())
+            {
+                var e = bn as global::Door;
+                if (e == null || e.net == null || e.IsDestroyed || e.OwnerID != 0 || gateByNet.ContainsKey(e.net.ID.Value)) continue;
+                var pos = e.transform.position; if (!Inside(all, pos + Vector3.up)) continue;
+                found++;
+                // a door sits in a wall: look 0.8 m to each side (the wall itself is in no room zone) and take the smaller room
+                var hits = new List<KeyValuePair<ZoneDef, Vector3>>();
+                foreach (var dir in new[] { e.transform.forward, -e.transform.forward, e.transform.right, -e.transform.right })
+                {
+                    var s = pos + Vector3.up + new Vector3(dir.x, 0, dir.z).normalized * 0.8f;
+                    var z = rooms.Where(r => Inside(r, s)).OrderBy(r => r.SizeX * r.SizeZ).FirstOrDefault();
+                    if (z != null) hits.Add(new KeyValuePair<ZoneDef, Vector3>(z, s));
+                }
+                var room = hits.OrderBy(h => h.Key.SizeX * h.Key.SizeZ).Select(h => h.Key).FirstOrDefault();
+                var outside = hits.OrderByDescending(h => h.Key.SizeX * h.Key.SizeZ).Select(h => h.Value).FirstOrDefault();
+                var exit = hits.Count > 1 ? new Vector3(outside.x, pos.y, outside.z) : pos - e.transform.forward * 1.5f;
+                var rname = room != null ? room.Name : "Prison";
+                int id; AptDoor d;
+                if (!(doorByNet.TryGetValue(e.net.ID.Value, out id) && apsData.Doors.TryGetValue(id, out d)))
+                {
+                    d = AddDoor(e, exit, false); added++;
+                    d.Block = rname; var shortName = rname.Length > 3 && rname[0] == 'F' && rname[2] == ' ' ? rname.Substring(3) : rname;
+                    var n = apsData.Doors.Values.Count(x => x.Block == rname);
+                    d.Label = n > 1 ? shortName + " " + n : shortName;
+                }
+                if (d.Apt == 0 && d.Owner == 0) d.Cat = "public"; else rented++;
+                var tag = PrisonTag(rname); TagAdd(d, "prison"); TagAdd(d, tag);
+                count[tag] = (count.ContainsKey(tag) ? count[tag] : 0) + 1;
+                DoorApply(d); ids.Add(d.Id);
+            }
+            ApsSave();
+            Log("aps", p.displayName + " scanned the prison: " + found + " doors, " + added + " new");
+            Msg(p, found + " door(s) in the prison zone, " + added + " new in APS" + (rented > 0 ? ", " + rented + " rented ones kept their category" : "") + ". Tags: " + string.Join(", ", count.OrderByDescending(x => x.Value).Select(x => x.Key + " " + x.Value).ToArray()) + ". All are also tagged \"prison\".");
+            var u = DU(p); u.Cat = "all"; u.Tag = "prison"; u.Find = ""; u.Page = 0; u.Sel = new HashSet<int>(ids); u.Focus = ids.FirstOrDefault();
+            DoorsDraw(p);
         }
 
         // ======================================================================== 45_law.cs

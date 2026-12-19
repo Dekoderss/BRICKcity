@@ -165,3 +165,18 @@ what was NOT tested in game.
 - Door rules: squares (room size, 0 = half the lot), storage (renter's storage points base), airsafe (no damage in the airlock), airclear (squares kept clear behind the airlock, default 2; CanBuild refuses there).
 - Skills: APS tree (was Cell Block). Floor Plan (apt.squares, replaces Decorator), Mason (build.tier), Stash/Hoarder storage.extra now add to the storage budget.
 - Rent planning starts empty; SAVE DESIGN needs squares + the door. Drops are logged to the console as "[build drop]".
+
+## Round 7 (2026-12-19): prison zones preset and door tags
+
+- `src/41_prisonzones.cs`. `/zone prison` adds one zone per room of the RustEdit prison (192 rooms from the
+  generator's `export-v20b/rooms.txt`, embedded as `PrisonRooms`) plus `prison_all` over the whole building. Zones stop
+  0.15 m inside the wall centre lines (wall faces), start 0.25 m under the floor (feet count) and end 0.05 m under the
+  ceiling. Type custom, no rules = default settings, `Preset = "prison"`. Cells prio 7, rooms 6, hallways/dayrooms 5,
+  whole prison 3. `build` keeps zones that exist (your /zadmin edits), `reset` rebuilds, `clear` removes them.
+- `/zone prison doors` or PRISON DOORS in `/doors`: every ownerless map door inside `prison_all` goes into APS as a
+  public door (rented ones keep their category), Block = its room, label = room name, tags `prison` + one of
+  cell, solitary, staff, intake, work, medical, hallway, common (`PrisonTag`). The room is the smaller room 0.8 m to
+  either side of the door. Guess: the room table matches the v22+ map; if the prison moves, regenerate the table.
+- Tags: `AptDoor.Tags`. DOORS window: TAG cycles the filter, TICK TAG GROUP ticks the whole group (then any rule
+  change hits all of them), tag chips on the right (click = remove from the focused/ticked doors), input = add.
+  Search also finds tags. Not tested in game.
